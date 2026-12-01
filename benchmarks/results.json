@@ -1,0 +1,392 @@
+{
+  "dataset_generation": {
+    "wave": {
+      "n_samples": 5000,
+      "nx": 100,
+      "scipy_rk45_sec": 0.769,
+      "rust_rk45_sec": 0.0074,
+      "rust_yoshida4_sec": 0.0052,
+      "speedup_rk45": 104.6,
+      "speedup_yoshida4": 147.8
+    },
+    "klein_gordon": {
+      "n_samples": 5000,
+      "nx": 100,
+      "scipy_rk45_sec": 0.606,
+      "rust_rk45_sec": 0.0084,
+      "rust_yoshida4_sec": 0.0054,
+      "speedup_rk45": 72.4,
+      "speedup_yoshida4": 112.9
+    }
+  },
+  "rollout": {
+    "dirichlet": {
+      "real_params": 2313255,
+      "steps": 3000,
+      "n_trials": 10,
+      "rust_batch_sec": 2.2651,
+      "rust_single_sec": 0.8656,
+      "torch_cpu_batch_sec": 52.88,
+      "torch_cpu_single_sec": 30.438,
+      "torch_mps_batch_sec": 34.192,
+      "speedup_vs_torch_cpu_batch": 23.35,
+      "speedup_vs_torch_cpu_single": 35.17,
+      "speedup_vs_torch_mps_batch": 15.1
+    },
+    "periodic": {
+      "real_params": 2256327,
+      "steps": 3000,
+      "n_trials": 10,
+      "rust_batch_sec": 2.4814,
+      "rust_single_sec": 0.9134,
+      "torch_cpu_batch_sec": 83.635,
+      "torch_cpu_single_sec": 42.723,
+      "torch_mps_batch_sec": 43.045,
+      "speedup_vs_torch_cpu_batch": 33.71,
+      "speedup_vs_torch_cpu_single": 46.78,
+      "speedup_vs_torch_mps_batch": 17.35
+    }
+  },
+  "ablation_wave": {
+    "train": {
+      "SNO-DST (ours)": {
+        "real_params": 42087,
+        "train_sec": 37.05071541701909,
+        "final_train_mse": 1.2843433871978505e-07,
+        "final_test_mse": 1.242441811655226e-07,
+        "device": "cpu"
+      },
+      "SNO-FFT (upstream)": {
+        "real_params": 40869,
+        "train_sec": 53.07444629096426,
+        "final_train_mse": 7.480422903327621e-08,
+        "final_test_mse": 7.448320360481375e-08,
+        "device": "cpu"
+      },
+      "Residual-FNO": {
+        "real_params": 42666,
+        "train_sec": 53.33827675000066,
+        "final_train_mse": 5.860903478094315e-07,
+        "final_test_mse": 5.758763563790126e-07,
+        "device": "cpu"
+      },
+      "NonSymp-ShearFNO": {
+        "real_params": 39177,
+        "train_sec": 28.293675916967914,
+        "final_train_mse": 6.787476980463225e-08,
+        "final_test_mse": 6.638791916202536e-08,
+        "device": "cpu"
+      },
+      "FNO-Direct (upstream)": {
+        "real_params": 42666,
+        "train_sec": 37.75224250002066,
+        "final_train_mse": 0.00023027441238809843,
+        "final_test_mse": 0.0002533285296522081,
+        "device": "cpu"
+      }
+    },
+    "rollout": {
+      "SNO-DST (ours)": {
+        "1": {
+          "l2_mean": 0.0019172399788326296,
+          "l2_std": 0.0008458142506584039,
+          "energy_rel_mean": 6.63208410823406e-05,
+          "energy_rel_std": 4.398325418416704e-05
+        },
+        "100": {
+          "l2_mean": 0.18491128585784178,
+          "l2_std": 0.08162376388257,
+          "energy_rel_mean": 0.006859686868157927,
+          "energy_rel_std": 0.0050670077548176035
+        },
+        "500": {
+          "l2_mean": 0.5412683735603421,
+          "l2_std": 0.19006573482742717,
+          "energy_rel_mean": 0.0360545075523819,
+          "energy_rel_std": 0.025063819859738046
+        },
+        "1000": {
+          "l2_mean": 0.7355280912947378,
+          "l2_std": 0.19410145038216142,
+          "energy_rel_mean": 0.04073040351242267,
+          "energy_rel_std": 0.01922720225992322
+        }
+      },
+      "SNO-FFT (upstream)": {
+        "1": {
+          "l2_mean": 0.0014914766380233317,
+          "l2_std": 0.0006248393280063622,
+          "energy_rel_mean": 2.7569715270368227e-05,
+          "energy_rel_std": 2.392531240557458e-05
+        },
+        "100": {
+          "l2_mean": 0.1421162261791561,
+          "l2_std": 0.05924112837921481,
+          "energy_rel_mean": 0.002795174207682026,
+          "energy_rel_std": 0.0023404748499511506
+        },
+        "500": {
+          "l2_mean": 0.3741071134192565,
+          "l2_std": 0.09585864048137621,
+          "energy_rel_mean": 0.015697418058734966,
+          "energy_rel_std": 0.011125182843955356
+        },
+        "1000": {
+          "l2_mean": 0.7782569488794153,
+          "l2_std": 0.238209462244887,
+          "energy_rel_mean": 0.022562312335066864,
+          "energy_rel_std": 0.021901692546688206
+        }
+      },
+      "Residual-FNO": {
+        "1": {
+          "l2_mean": 0.0038812013515825737,
+          "l2_std": 0.0009965514901396398,
+          "energy_rel_mean": 2.510058664267692e-05,
+          "energy_rel_std": 1.9846969508359752e-05
+        },
+        "100": {
+          "l2_mean": 0.38319745146771994,
+          "l2_std": 0.09675405027970863,
+          "energy_rel_mean": 0.002529676888590858,
+          "energy_rel_std": 0.002002772769775652
+        },
+        "500": {
+          "l2_mean": 1.6080168566725468,
+          "l2_std": 0.3082058165756532,
+          "energy_rel_mean": 0.013228779057449463,
+          "energy_rel_std": 0.010246691770148392
+        },
+        "1000": {
+          "l2_mean": 2.4901194851349495,
+          "l2_std": 0.3073214194980513,
+          "energy_rel_mean": 0.028475711690673457,
+          "energy_rel_std": 0.020775204122389177
+        }
+      },
+      "NonSymp-ShearFNO": {
+        "1": {
+          "l2_mean": 0.0014198621914493336,
+          "l2_std": 0.0006199804378037434,
+          "energy_rel_mean": 3.1220532491595e-05,
+          "energy_rel_std": 3.388219332279434e-05
+        },
+        "100": {
+          "l2_mean": 0.13524623168294267,
+          "l2_std": 0.058984150999273524,
+          "energy_rel_mean": 0.0031533578197717356,
+          "energy_rel_std": 0.0026376106712541862
+        },
+        "500": {
+          "l2_mean": 0.3255825771544004,
+          "l2_std": 0.0899012611922591,
+          "energy_rel_mean": 0.01864824164810319,
+          "energy_rel_std": 0.012733521822360296
+        },
+        "1000": {
+          "l2_mean": 0.5687144921722512,
+          "l2_std": 0.14599888383022772,
+          "energy_rel_mean": 0.017854927226318894,
+          "energy_rel_std": 0.015968387656748278
+        }
+      },
+      "FNO-Direct (upstream)": {
+        "1": {
+          "l2_mean": 0.22292125405914082,
+          "l2_std": 0.025662252273153215,
+          "energy_rel_mean": 0.08742933191724714,
+          "energy_rel_std": 0.051973471233475635
+        },
+        "100": {
+          "l2_mean": 15.958199955724428,
+          "l2_std": 11.755896151431704,
+          "energy_rel_mean": 43.66794256266423,
+          "energy_rel_std": 47.28616618290788
+        },
+        "500": {
+          "l2_mean": 49.15887130618946,
+          "l2_std": 0.4128347199977082,
+          "energy_rel_mean": 222.48234473769327,
+          "energy_rel_std": 67.17445157576401
+        },
+        "1000": {
+          "l2_mean": 49.349087185218764,
+          "l2_std": 0.4014257254224629,
+          "energy_rel_mean": 224.21191608841346,
+          "energy_rel_std": 68.01481934447276
+        }
+      }
+    }
+  },
+  "ablation_klein_gordon": {
+    "train": {
+      "SNO-DST (ours)": {
+        "real_params": 42087,
+        "train_sec": 34.179738875012845,
+        "final_train_mse": 1.948339999557902e-06,
+        "final_test_mse": 1.8852595076168654e-06,
+        "device": "cpu"
+      },
+      "SNO-FFT (upstream)": {
+        "real_params": 40869,
+        "train_sec": 47.94490549998591,
+        "final_train_mse": 5.612207054639384e-07,
+        "final_test_mse": 5.742166990785336e-07,
+        "device": "cpu"
+      },
+      "Residual-FNO": {
+        "real_params": 42666,
+        "train_sec": 37.883724624989554,
+        "final_train_mse": 1.3965516671987643e-06,
+        "final_test_mse": 1.3794403912470443e-06,
+        "device": "cpu"
+      },
+      "NonSymp-ShearFNO": {
+        "real_params": 39177,
+        "train_sec": 28.601419750018977,
+        "final_train_mse": 4.975498519854682e-07,
+        "final_test_mse": 5.015177748646238e-07,
+        "device": "cpu"
+      },
+      "FNO-Direct (upstream)": {
+        "real_params": 42666,
+        "train_sec": 45.866127000015695,
+        "final_train_mse": 0.00023033986508380622,
+        "final_test_mse": 0.00024295847106259316,
+        "device": "cpu"
+      }
+    },
+    "rollout": {
+      "SNO-DST (ours)": {
+        "1": {
+          "l2_mean": 0.007551747327258851,
+          "l2_std": 0.0033409280841013318,
+          "energy_rel_mean": 7.054076524717213e-05,
+          "energy_rel_std": 4.1142641622477e-05
+        },
+        "100": {
+          "l2_mean": 0.6572043987733027,
+          "l2_std": 0.287211764842999,
+          "energy_rel_mean": 0.004562550547720333,
+          "energy_rel_std": 0.0036512495511054825
+        },
+        "500": {
+          "l2_mean": 0.9756236801199684,
+          "l2_std": 0.2946951946520153,
+          "energy_rel_mean": 0.03716157584392308,
+          "energy_rel_std": 0.0250881069815544
+        },
+        "1000": {
+          "l2_mean": 1.1993631668333407,
+          "l2_std": 0.2788913322873477,
+          "energy_rel_mean": 0.038572272159511936,
+          "energy_rel_std": 0.041492738753588124
+        }
+      },
+      "SNO-FFT (upstream)": {
+        "1": {
+          "l2_mean": 0.003821418679107941,
+          "l2_std": 0.0019102002554504409,
+          "energy_rel_mean": 3.167424250319602e-05,
+          "energy_rel_std": 2.9934025823049403e-05
+        },
+        "100": {
+          "l2_mean": 0.2964455416398021,
+          "l2_std": 0.14915082058972348,
+          "energy_rel_mean": 0.0031084690950939774,
+          "energy_rel_std": 0.003144961995487422
+        },
+        "500": {
+          "l2_mean": 0.650285750612525,
+          "l2_std": 0.22645528309320825,
+          "energy_rel_mean": 0.011456165819329376,
+          "energy_rel_std": 0.00980313993964253
+        },
+        "1000": {
+          "l2_mean": 1.2623196261375482,
+          "l2_std": 0.46513276356495953,
+          "energy_rel_mean": 0.026334516674507886,
+          "energy_rel_std": 0.03220574156075213
+        }
+      },
+      "Residual-FNO": {
+        "1": {
+          "l2_mean": 0.0069010665110082765,
+          "l2_std": 0.002328887477077885,
+          "energy_rel_mean": 0.0004930260706628852,
+          "energy_rel_std": 0.00041940171205827635
+        },
+        "100": {
+          "l2_mean": 0.6261930229163092,
+          "l2_std": 0.18525409652751748,
+          "energy_rel_mean": 0.15649975433161661,
+          "energy_rel_std": 0.07115183883079589
+        },
+        "500": {
+          "l2_mean": 5.791261163247192,
+          "l2_std": 1.5307543516526785,
+          "energy_rel_mean": 3.9141839332454125,
+          "energy_rel_std": 0.6026638700445369
+        },
+        "1000": {
+          "l2_mean": 17.932157310181132,
+          "l2_std": 4.440399990532293,
+          "energy_rel_mean": 15.30249652443128,
+          "energy_rel_std": 1.9735961488294456
+        }
+      },
+      "NonSymp-ShearFNO": {
+        "1": {
+          "l2_mean": 0.003896482540233647,
+          "l2_std": 0.0015036244200592724,
+          "energy_rel_mean": 6.0307054585810986e-05,
+          "energy_rel_std": 3.5809487095657126e-05
+        },
+        "100": {
+          "l2_mean": 0.3022756684527403,
+          "l2_std": 0.1024630714568042,
+          "energy_rel_mean": 0.009707056798535823,
+          "energy_rel_std": 0.008463682111779345
+        },
+        "500": {
+          "l2_mean": 0.6724685008933443,
+          "l2_std": 0.15812932377996178,
+          "energy_rel_mean": 0.06562529975226558,
+          "energy_rel_std": 0.020418018526076973
+        },
+        "1000": {
+          "l2_mean": 1.109563332732374,
+          "l2_std": 0.21943539008219026,
+          "energy_rel_mean": 0.042682608014598764,
+          "energy_rel_std": 0.015913602498723995
+        }
+      },
+      "FNO-Direct (upstream)": {
+        "1": {
+          "l2_mean": 0.14484582450441613,
+          "l2_std": 0.012424230401498341,
+          "energy_rel_mean": 0.10675592909693658,
+          "energy_rel_std": 0.01580738740663345
+        },
+        "100": {
+          "l2_mean": 8.226608545349178,
+          "l2_std": 0.8367301721011221,
+          "energy_rel_mean": 17.781561869420962,
+          "energy_rel_std": 11.494809078310169
+        },
+        "500": {
+          "l2_mean": 8.68442613762581,
+          "l2_std": 0.6797414215184926,
+          "energy_rel_mean": 12.87324113296035,
+          "energy_rel_std": 12.41156474179773
+        },
+        "1000": {
+          "l2_mean": 8.82660687556278,
+          "l2_std": 0.5619951899150627,
+          "energy_rel_mean": 12.875390414940743,
+          "energy_rel_std": 12.264932627002992
+        }
+      }
+    }
+  }
+}

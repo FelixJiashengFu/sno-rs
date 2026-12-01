@@ -1,0 +1,32 @@
+# Build & Rust
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.dylib
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Data & Checkpoints
+*.npz
+*.npy
+*.pth
+*.pt
+*.ckpt
+checkpoints/
+eval_tables*/
+figures*/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/

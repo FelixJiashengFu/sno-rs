@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/sno-core", "python"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Fe (@FelixJiashengFu)"]
+license = "MIT"
+
+[workspace.dependencies]
+rayon = "1.12"
+rustfft = "6.4"
+num-complex = "0.4"
+rand = "0.8"
+rand_chacha = "0.3"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3

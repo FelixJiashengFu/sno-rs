@@ -1,0 +1,14 @@
+[package]
+name = "sno-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Pure Rust Hamiltonian PDE integrators, parallel dataset generation, and Self-Adjoint / Symplectic Neural Operator inference engine"
+
+[dependencies]
+rayon.workspace = true
+rustfft.workspace = true
+num-complex.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true

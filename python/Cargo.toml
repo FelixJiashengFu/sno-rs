@@ -1,0 +1,17 @@
+[package]
+name = "sno-rs-py"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+numpy = "0.30"
+rayon.workspace = true
+sno-core = { path = "../crates/sno-core" }
