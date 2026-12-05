@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Rust & Python (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.12" }
+          - { os: macos-latest, python: "3.12" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Rust unit tests (sno-core release)
+        run: cargo test -p sno-core --release
+
+      - name: Install PyTorch & Python dependencies
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          else
+            python -m pip install torch
+          fi
+          python -m pip install "maturin>=1.7,<2" numpy scipy pytest
+
+      - name: Build Rust PyO3 extension (release)
+        run: maturin develop --release
+
+      - name: Run pytest suite
+        run: pytest -q
+
+      - name: Run mathematical & physical verification suite
+        run: |
+          python scripts/verify_math.py | tee verify.log
+          grep -q "ALL PASS" verify.log
+
+  docs-math-check:
+    name: Docs MathJax & Link Integrity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install MathJax checker & verify all markdown formulas and links
+        run: |
+          cd scripts
+          npm install --no-audit --no-fund
+          node check_math.mjs ../README.md ../README.zh-CN.md ../docs/MATH_AND_PHYSICS.md ../docs/ARCHITECTURE.md

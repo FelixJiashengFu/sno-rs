@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="sno-rs">
+  <title>sno-rs — Symplectic Neural Operators in Rust</title>
+  <defs>
+    <linearGradient id="sno-tile" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0%" stop-color="#172c50"/>
+      <stop offset="55%" stop-color="#0f1d36"/>
+      <stop offset="100%" stop-color="#08101e"/>
+    </linearGradient>
+    <radialGradient id="sno-glow-cyan" cx="0.72" cy="0.24" r="0.65">
+      <stop offset="0%" stop-color="#5cc8ff" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#5cc8ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sno-glow-mint" cx="0.24" cy="0.80" r="0.60">
+      <stop offset="0%" stop-color="#58e6c1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#58e6c1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wave-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#58e6c1"/>
+      <stop offset="50%" stop-color="#67b7ff"/>
+      <stop offset="100%" stop-color="#b49bff"/>
+    </linearGradient>
+    <clipPath id="sno-clip"><rect x="48" y="48" width="928" height="928" rx="212"/></clipPath>
+  </defs>
+
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#sno-tile)"/>
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#sno-glow-cyan)"/>
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#sno-glow-mint)"/>
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="none" stroke="#67b7ff" stroke-opacity="0.22" stroke-width="6"/>
+
+  <!-- Hamiltonian Liouville phase-space invariant tori -->
+  <g clip-path="url(#sno-clip)" fill="none" transform="rotate(-18 512 512)">
+    <ellipse cx="512" cy="512" rx="345" ry="205" stroke="#67b7ff" stroke-opacity="0.18" stroke-width="8"/>
+    <ellipse cx="512" cy="512" rx="265" ry="155" stroke="#58e6c1" stroke-opacity="0.22" stroke-width="8" stroke-dasharray="18 14"/>
+    <ellipse cx="512" cy="512" rx="185" ry="108" stroke="#b49bff" stroke-opacity="0.20" stroke-width="7"/>
+  </g>
+
+  <!-- Canonical shear grid / Dirichlet axis -->
+  <line x1="188" y1="512" x2="836" y2="512" stroke="#dbeafe" stroke-opacity="0.26" stroke-width="8" stroke-linecap="round"/>
+  <line x1="188" y1="292" x2="188" y2="732" stroke="#dbeafe" stroke-opacity="0.16" stroke-width="6" stroke-dasharray="10 12" stroke-linecap="round"/>
+  <line x1="836" y1="292" x2="836" y2="732" stroke="#dbeafe" stroke-opacity="0.16" stroke-width="6" stroke-dasharray="10 12" stroke-linecap="round"/>
+
+  <!-- Fundamental mode guide -->
+  <path d="M188.0 512.0 L193.4 509.0 L198.8 506.0 L204.2 503.0 L209.6 500.0 L215.0 497.0 L220.4 494.0 L225.8 491.0 L231.2 488.1 L236.6 485.2 L242.0 482.2 L247.4 479.3 L252.8 476.5 L258.2 473.6 L263.6 470.8 L269.0 468.0 L274.4 465.2 L279.8 462.5 L285.2 459.8 L290.6 457.1 L296.0 454.5 L301.4 451.9 L306.8 449.4 L312.2 446.9 L317.6 444.4 L323.0 442.0 L328.4 439.6 L333.8 437.3 L339.2 435.0 L344.6 432.8 L350.0 430.7 L355.4 428.6 L360.8 426.5 L366.2 424.6 L371.6 422.6 L377.0 420.8 L382.4 419.0 L387.8 417.2 L393.2 415.6 L398.6 413.9 L404.0 412.4 L409.4 410.9 L414.8 409.5 L420.2 408.2 L425.6 406.9 L431.0 405.8 L436.4 404.6 L441.8 403.6 L447.2 402.6 L452.6 401.7 L458.0 400.9 L463.4 400.2 L468.8 399.5 L474.2 398.9 L479.6 398.4 L485.0 398.0 L490.4 397.6 L495.8 397.4 L501.2 397.2 L506.6 397.0 L512.0 397.0 L517.4 397.0 L522.8 397.2 L528.2 397.4 L533.6 397.6 L539.0 398.0 L544.4 398.4 L549.8 398.9 L555.2 399.5 L560.6 400.2 L566.0 400.9 L571.4 401.7 L576.8 402.6 L582.2 403.6 L587.6 404.6 L593.0 405.8 L598.4 406.9 L603.8 408.2 L609.2 409.5 L614.6 410.9 L620.0 412.4 L625.4 413.9 L630.8 415.6 L636.2 417.2 L641.6 419.0 L647.0 420.8 L652.4 422.6 L657.8 424.6 L663.2 426.5 L668.6 428.6 L674.0 430.7 L679.4 432.8 L684.8 435.0 L690.2 437.3 L695.6 439.6 L701.0 442.0 L706.4 444.4 L711.8 446.9 L717.2 449.4 L722.6 451.9 L728.0 454.5 L733.4 457.1 L738.8 459.8 L744.2 462.5 L749.6 465.2 L755.0 468.0 L760.4 470.8 L765.8 473.6 L771.2 476.5 L776.6 479.3 L782.0 482.2 L787.4 485.2 L792.8 488.1 L798.2 491.0 L803.6 494.0 L809.0 497.0 L814.4 500.0 L819.8 503.0 L825.2 506.0 L830.6 509.0 L836.0 512.0" fill="none" stroke="#58e6c1" stroke-opacity="0.32" stroke-width="10" stroke-dasharray="14 14" stroke-linecap="round"/>
+
+  <!-- DST-I wave glow & core -->
+  <path d="M188.0 512.0 L193.4 498.5 L198.8 485.0 L204.2 471.6 L209.6 458.5 L215.0 445.7 L220.4 433.2 L225.8 421.2 L231.2 409.6 L236.6 398.6 L242.0 388.1 L247.4 378.3 L252.8 369.2 L258.2 360.8 L263.6 353.1 L269.0 346.3 L274.4 340.2 L279.8 334.9 L285.2 330.5 L290.6 326.9 L296.0 324.1 L301.4 322.1 L306.8 320.9 L312.2 320.5 L317.6 320.9 L323.0 322.0 L328.4 323.7 L333.8 326.2 L339.2 329.2 L344.6 332.8 L350.0 337.0 L355.4 341.6 L360.8 346.7 L366.2 352.1 L371.6 357.9 L377.0 364.0 L382.4 370.3 L387.8 376.7 L393.2 383.3 L398.6 390.1 L404.0 396.8 L409.4 403.6 L414.8 410.4 L420.2 417.1 L425.6 423.7 L431.0 430.3 L436.4 436.7 L441.8 443.0 L447.2 449.1 L452.6 455.1 L458.0 460.9 L463.4 466.5 L468.8 472.0 L474.2 477.4 L479.6 482.6 L485.0 487.7 L490.4 492.7 L495.8 497.6 L501.2 502.4 L506.6 507.2 L512.0 512.0 L517.4 516.8 L522.8 521.6 L528.2 526.4 L533.6 531.3 L539.0 536.3 L544.4 541.4 L549.8 546.6 L555.2 552.0 L560.6 557.5 L566.0 563.1 L571.4 568.9 L576.8 574.9 L582.2 581.0 L587.6 587.3 L593.0 593.7 L598.4 600.3 L603.8 606.9 L609.2 613.6 L614.6 620.4 L620.0 627.2 L625.4 633.9 L630.8 640.7 L636.2 647.3 L641.6 653.7 L647.0 660.0 L652.4 666.1 L657.8 671.9 L663.2 677.3 L668.6 682.4 L674.0 687.0 L679.4 691.2 L684.8 694.8 L690.2 697.8 L695.6 700.3 L701.0 702.0 L706.4 703.1 L711.8 703.5 L717.2 703.1 L722.6 701.9 L728.0 699.9 L733.4 697.1 L738.8 693.5 L744.2 689.1 L749.6 683.8 L755.0 677.7 L760.4 670.9 L765.8 663.2 L771.2 654.8 L776.6 645.7 L782.0 635.9 L787.4 625.4 L792.8 614.4 L798.2 602.8 L803.6 590.8 L809.0 578.3 L814.4 565.5 L819.8 552.4 L825.2 539.0 L830.6 525.5 L836.0 512.0" fill="none" stroke="#67b7ff" stroke-opacity="0.25" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M188.0 512.0 L193.4 498.5 L198.8 485.0 L204.2 471.6 L209.6 458.5 L215.0 445.7 L220.4 433.2 L225.8 421.2 L231.2 409.6 L236.6 398.6 L242.0 388.1 L247.4 378.3 L252.8 369.2 L258.2 360.8 L263.6 353.1 L269.0 346.3 L274.4 340.2 L279.8 334.9 L285.2 330.5 L290.6 326.9 L296.0 324.1 L301.4 322.1 L306.8 320.9 L312.2 320.5 L317.6 320.9 L323.0 322.0 L328.4 323.7 L333.8 326.2 L339.2 329.2 L344.6 332.8 L350.0 337.0 L355.4 341.6 L360.8 346.7 L366.2 352.1 L371.6 357.9 L377.0 364.0 L382.4 370.3 L387.8 376.7 L393.2 383.3 L398.6 390.1 L404.0 396.8 L409.4 403.6 L414.8 410.4 L420.2 417.1 L425.6 423.7 L431.0 430.3 L436.4 436.7 L441.8 443.0 L447.2 449.1 L452.6 455.1 L458.0 460.9 L463.4 466.5 L468.8 472.0 L474.2 477.4 L479.6 482.6 L485.0 487.7 L490.4 492.7 L495.8 497.6 L501.2 502.4 L506.6 507.2 L512.0 512.0 L517.4 516.8 L522.8 521.6 L528.2 526.4 L533.6 531.3 L539.0 536.3 L544.4 541.4 L549.8 546.6 L555.2 552.0 L560.6 557.5 L566.0 563.1 L571.4 568.9 L576.8 574.9 L582.2 581.0 L587.6 587.3 L593.0 593.7 L598.4 600.3 L603.8 606.9 L609.2 613.6 L614.6 620.4 L620.0 627.2 L625.4 633.9 L630.8 640.7 L636.2 647.3 L641.6 653.7 L647.0 660.0 L652.4 666.1 L657.8 671.9 L663.2 677.3 L668.6 682.4 L674.0 687.0 L679.4 691.2 L684.8 694.8 L690.2 697.8 L695.6 700.3 L701.0 702.0 L706.4 703.1 L711.8 703.5 L717.2 703.1 L722.6 701.9 L728.0 699.9 L733.4 697.1 L738.8 693.5 L744.2 689.1 L749.6 683.8 L755.0 677.7 L760.4 670.9 L765.8 663.2 L771.2 654.8 L776.6 645.7 L782.0 635.9 L787.4 625.4 L792.8 614.4 L798.2 602.8 L803.6 590.8 L809.0 578.3 L814.4 565.5 L819.8 552.4 L825.2 539.0 L830.6 525.5 L836.0 512.0" fill="none" stroke="url(#wave-grad)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Strict Dirichlet zero-pinned boundary nodes -->
+  <circle cx="188" cy="512" r="22" fill="#0b1424" stroke="#58e6c1" stroke-width="11"/>
+  <circle cx="836" cy="512" r="22" fill="#0b1424" stroke="#b49bff" stroke-width="11"/>
+
+  <!-- Subtle omega_0 symplectic label at bottom -->
+  <text x="512" y="838" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="68" font-weight="700" fill="#dbeafe" fill-opacity="0.82">SNO-RS</text>
+</svg>

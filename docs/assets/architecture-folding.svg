@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 540" role="img" aria-label="SNO Shear Flow and Exact Spectral Folding Architecture">
+  <title>Symplectic Neural Operator Shear Flow &amp; Exact Spectral Folding</title>
+  <defs>
+    <linearGradient id="abg" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#13223a"/>
+      <stop offset="100%" stop-color="#09111e"/>
+    </linearGradient>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#67b7ff"/>
+    </marker>
+    <marker id="arr-mint" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58e6c1"/>
+    </marker>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f6b93b"/>
+    </marker>
+  </defs>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', system-ui, sans-serif">
+    <rect width="1160" height="540" rx="20" fill="url(#abg)" stroke="#263a56"/>
+
+    <!-- Top Band: Alternating Symplectic Shear Flow -->
+    <rect x="28" y="24" width="1104" height="232" rx="14" fill="#0f1b2e" stroke="#243854"/>
+    <text x="50" y="54" font-size="15.5" font-weight="700" fill="#f1f5f9">1 · Alternating Symplectic Shear Architecture · 交替辛剪切流 (Φ*ω₀ = ω₀, det DΦ ≡ 1)</text>
+    <text x="1110" y="54" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="11.5" fill="#58e6c1">python/sno_rs/models/sno.py → RustSNOEngine</text>
+
+    <!-- Input node -->
+    <rect x="50" y="88" width="128" height="92" rx="12" fill="#172842" stroke="#67b7ff" stroke-width="1.8"/>
+    <text x="114" y="118" text-anchor="middle" font-size="13" font-weight="700" fill="#dbeafe">State u₀</text>
+    <text x="114" y="140" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#67b7ff">(q₀, p₀)</text>
+    <text x="114" y="162" text-anchor="middle" font-size="10.5" fill="#94a3b8">[B, 2, nx]</text>
+
+    <!-- Arrow 1 -->
+    <line x1="178" y1="134" x2="218" y2="134" stroke="#67b7ff" stroke-width="2.2" marker-end="url(#arr-cyan)"/>
+
+    <!-- Shear Block q -->
+    <rect x="220" y="74" width="328" height="162" rx="12" fill="#13233b" stroke="#58e6c1" stroke-width="1.8"/>
+    <text x="384" y="98" text-anchor="middle" font-size="13" font-weight="700" fill="#58e6c1">Block 2k · Update q from p (Shear Φ_q)</text>
+    <text x="384" y="122" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11.5" fill="#f1f5f9">q ← q + Δt · [ Gₖ(σₖ(Gₖ p)) + Aₖ p ]</text>
+    <rect x="234" y="138" width="300" height="44" rx="8" fill="#0b1423" stroke="#274060"/>
+    <text x="384" y="156" text-anchor="middle" font-size="11" fill="#cbd5e1">Generating Functional Fₖ[p]:</text>
+    <text x="384" y="173" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="10.2" fill="#58e6c1">∫ Σₖ(Gₖ p) dx + ½⟨p, Aₖ p⟩ ⇒ Hess(Fₖ)=Sym</text>
+    <text x="384" y="206" text-anchor="middle" font-size="11" fill="#9fb2c8">Smooth C∞ MLP σₖ ∈ {GELU, SiLU, Tanh}</text>
+    <text x="384" y="224" text-anchor="middle" font-size="10.5" fill="#7c93ad">Dirichlet endpoints clamped: q[0] = q[nx-1] = 0</text>
+
+    <!-- Arrow 2 -->
+    <line x1="548" y1="134" x2="582" y2="134" stroke="#58e6c1" stroke-width="2.2" marker-end="url(#arr-mint)"/>
+
+    <!-- Shear Block p -->
+    <rect x="588" y="74" width="328" height="162" rx="12" fill="#13233b" stroke="#b49bff" stroke-width="1.8"/>
+    <text x="752" y="98" text-anchor="middle" font-size="13" font-weight="700" fill="#cbb8ff">Block 2k+1 · Update p from q (Shear Φ_p)</text>
+    <text x="752" y="122" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11.5" fill="#f1f5f9">p ← p + Δt · [ Gₖ₊₁(σₖ₊₁(Gₖ₊₁ q)) + Aₖ₊₁ q ]</text>
+    <rect x="602" y="138" width="300" height="44" rx="8" fill="#0b1423" stroke="#313966"/>
+    <text x="752" y="156" text-anchor="middle" font-size="11" fill="#cbd5e1">Exact Jacobian DΦ = [[I, Δt H_q], [0, I]]</text>
+    <text x="752" y="173" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#cbb8ff">DΦᵀ J DΦ = J  ⇔  H_qᵀ = H_q  (No-approx)</text>
+    <text x="752" y="206" text-anchor="middle" font-size="11" fill="#9fb2c8">Odd sa_layers=3 + Aₖ break PSD trap</text>
+    <text x="752" y="224" text-anchor="middle" font-size="10.5" fill="#7c93ad">Supports negative &amp; indefinite stiffness spectra</text>
+
+    <!-- Arrow 3 -->
+    <line x1="916" y1="134" x2="950" y2="134" stroke="#67b7ff" stroke-width="2.2" marker-end="url(#arr-cyan)"/>
+
+    <!-- Output node -->
+    <rect x="956" y="88" width="154" height="92" rx="12" fill="#172842" stroke="#67b7ff" stroke-width="1.8"/>
+    <text x="1033" y="118" text-anchor="middle" font-size="13" font-weight="700" fill="#dbeafe">State u(t+Δt)</text>
+    <text x="1033" y="140" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#58e6c1">(q₁, p₁) = Φ_SNO(u₀)</text>
+    <text x="1033" y="162" text-anchor="middle" font-size="10.5" fill="#94a3b8">BCH Modified H_eff(Δt)</text>
+
+    <!-- Bottom Band: Exact Spectral Folding inside SelfAdjointLinearFNO1d -->
+    <rect x="28" y="276" width="1104" height="240" rx="14" fill="#0f1b2e" stroke="#243854"/>
+    <text x="50" y="306" font-size="15.5" font-weight="700" fill="#f1f5f9">2 · Exact Spectral Folding in Rust · 精确谱折叠（零近似编译期降维，&gt;99% 矩阵乘法消除）</text>
+    <text x="1110" y="306" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="11.5" fill="#f6b93b">crates/sno-core/src/safno.rs (f64 compile-time)</text>
+
+    <!-- Unfolded L-layer box -->
+    <rect x="50" y="328" width="446" height="168" rx="12" fill="#141e33" stroke="#3c4f6e"/>
+    <text x="273" y="352" text-anchor="middle" font-size="13" font-weight="700" fill="#e2e8f0">PyTorch Unfolded L-Layer SAFNO (Width W, 1-Ch)</text>
+    <text x="273" y="376" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11.5" fill="#93c5fd">a ─[P]→ v₀ ─[A₀]→ v₁ ─[A₁ˢʸᵐ]→ v₂ ─[A₀ᴴ]→ v₃ ─[Pᵀ]→ G(a)</text>
+    <rect x="70" y="394" width="406" height="44" rx="8" fill="#0b1322" stroke="#24364e"/>
+    <text x="273" y="413" text-anchor="middle" font-size="11" fill="#cbd5e1">Palindromic Pairing (L=3):  W₂ = W₀ᵀ,  R₂ = R₀ᴴ</text>
+    <text x="273" y="430" text-anchor="middle" font-size="11" fill="#58e6c1">Mid-Layer Symmetrized:  W₁ = ½(W₁'+W₁'ᵀ),  R₁ = ½(R₁'+R₁'ᴴ)</text>
+    <text x="273" y="462" text-anchor="middle" font-size="11" fill="#f6b93b">Runtime Cost (Torch): O(L·W²·N + L·W·N log N) + allocations</text>
+    <text x="273" y="482" text-anchor="middle" font-size="10.5" fill="#94a3b8">Wₖ commutes with F ∈ {DST-I, rFFT} because Wₖ acts on channels only</text>
+
+    <!-- Collapse Arrow -->
+    <line x1="504" y1="412" x2="606" y2="412" stroke="#f6b93b" stroke-width="3" marker-end="url(#arr-gold)"/>
+    <text x="555" y="394" text-anchor="middle" font-size="11" font-weight="700" fill="#f6b93b">Exact Collapse</text>
+    <text x="555" y="432" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="10.5" fill="#fcd34d">&lt; 10⁻¹² (f64)</text>
+
+    <!-- Folded Rust box -->
+    <rect x="614" y="328" width="496" height="168" rx="12" fill="#102537" stroke="#58e6c1" stroke-width="1.8"/>
+    <text x="862" y="352" text-anchor="middle" font-size="13" font-weight="700" fill="#58e6c1">Compiled Rust Folded Multiplier (K+1 Real Scalars)</text>
+    <text x="862" y="378" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11.5" fill="#f1f5f9">λ_hi = Pᵀ (W_{L-1}···W₀) P,   λₘ = Re(Pᵀ ∏ (Wₖ + Rₖ(m)) P)</text>
+    <rect x="636" y="394" width="452" height="44" rx="8" fill="#091522" stroke="#1e425e"/>
+    <text x="862" y="413" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="11.5" fill="#73f0ce">G(a) = λ_hi · a + F⁻¹( diag(λₘ − λ_hi) · F(a) )</text>
+    <text x="862" y="430" text-anchor="middle" font-size="11" fill="#cbd5e1">Boundary = "dirichlet": S_Kᵀ (δλ ⊙ (S_K a₁:ₙ₋₁)), zero endpoints</text>
+    <text x="862" y="462" text-anchor="middle" font-size="11" fill="#58e6c1">Zero-Allocation SnoWorkspace + Rayon par_chunks_mut</text>
+    <text x="862" y="482" text-anchor="middle" font-size="10.5" fill="#94a3b8">Measured speedup: 23.4×–46.8× vs Torch CPU · 15.1×–17.4× vs Apple MPS</text>
+  </g>
+</svg>

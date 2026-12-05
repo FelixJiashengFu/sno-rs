@@ -23,8 +23,11 @@ dist/
 *.pt
 *.ckpt
 checkpoints/
-eval_tables*/
-figures*/
+/eval_tables*/
+/figures*/
+
+# Docs tooling
+scripts/node_modules/
 
 # OS / IDE
 .DS_Store
