@@ -21,12 +21,21 @@ impl BoundaryCondition {
     }
 
     pub fn grid_dx(self, nx: usize) -> Result<f64, String> {
+        self.grid_dx_with_len(nx, 1.0)
+    }
+
+    pub fn grid_dx_with_len(self, nx: usize, domain_len: f64) -> Result<f64, String> {
         if nx < 4 {
             return Err(format!("nx must be >= 4, got {nx}"));
         }
+        if !domain_len.is_finite() || domain_len <= 0.0 {
+            return Err(format!(
+                "domain_len must be finite and > 0, got {domain_len}"
+            ));
+        }
         match self {
-            Self::Dirichlet => Ok(1.0 / (nx - 1) as f64),
-            Self::Periodic => Ok(1.0 / nx as f64),
+            Self::Dirichlet => Ok(domain_len / (nx - 1) as f64),
+            Self::Periodic => Ok(domain_len / nx as f64),
         }
     }
 }
@@ -44,6 +53,8 @@ pub enum PdeKind {
         cubic: f64,
         focusing: bool,
     },
+    /// Relativistic Sine-Gordon soliton PDE: q_t = p, p_t = c^2 q_xx - m^2 sin(q).
+    SineGordon { c: f64, mass_sq: f64 },
     /// Time-dependent Schrödinger equation split into (q, p) = (Re psi, Im psi):
     /// q_t = -alpha p_xx + cubic (q^2 + p^2) p, p_t = alpha q_xx - cubic (q^2 + p^2) q.
     Schrodinger { alpha: f64, cubic: f64 },
@@ -71,11 +82,12 @@ impl PdeKind {
                 cubic,
                 focusing,
             }),
+            "sine_gordon" | "sg" | "sine-gordon" => Ok(Self::SineGordon { c, mass_sq }),
             "schrodinger" | "sch" => Ok(Self::Schrodinger { alpha, cubic }),
             "maxwell_canonical" | "em_canonical" => Ok(Self::MaxwellCanonical { c }),
             "maxwell_eb" | "em" | "maxwell" => Ok(Self::MaxwellEB { c }),
             other => Err(format!(
-                "Unknown PDE '{other}', expected one of: wave, klein_gordon, schrodinger, maxwell_canonical, maxwell_eb"
+                "Unknown PDE '{other}', expected one of: wave, klein_gordon, sine_gordon, schrodinger, maxwell_canonical, maxwell_eb"
             )),
         }
     }
@@ -92,6 +104,8 @@ pub enum Integrator {
     Verlet,
     /// 4th-order symplectic Yoshida composition of Verlet steps.
     Yoshida4,
+    /// 6th-order symplectic Yoshida (1990) 7-stage symmetric composition (Solution A).
+    Yoshida6,
 }
 
 impl Integrator {
@@ -101,12 +115,28 @@ impl Integrator {
             "rk45" => Ok(Self::Rk45),
             "verlet" | "stormer_verlet" => Ok(Self::Verlet),
             "yoshida4" | "yoshida" => Ok(Self::Yoshida4),
+            "yoshida6" => Ok(Self::Yoshida6),
             other => Err(format!(
-                "Unknown integrator '{other}', expected rk4, rk45, verlet, or yoshida4"
+                "Unknown integrator '{other}', expected rk4, rk45, verlet, yoshida4, or yoshida6"
             )),
         }
     }
 }
+
+/// Exact 6th-order Yoshida (1990) Table 1 Solution A weights (verified to < 4e-45 BCH residual).
+pub const YOSHIDA6_W0: f64 = 1.315_186_320_683_911_2;
+pub const YOSHIDA6_W1: f64 = -1.177_679_984_178_871;
+pub const YOSHIDA6_W2: f64 = 0.235_573_213_359_358_13;
+pub const YOSHIDA6_W3: f64 = 0.784_513_610_477_557_3;
+pub const YOSHIDA6_WEIGHTS: [f64; 7] = [
+    YOSHIDA6_W3,
+    YOSHIDA6_W2,
+    YOSHIDA6_W1,
+    YOSHIDA6_W0,
+    YOSHIDA6_W1,
+    YOSHIDA6_W2,
+    YOSHIDA6_W3,
+];
 
 #[inline]
 fn apply_d2(u: &[f64], dx: f64, bc: BoundaryCondition, out: &mut [f64]) {
@@ -194,6 +224,20 @@ fn eval_rhs(pde: PdeKind, bc: BoundaryCondition, dx: f64, y: &[f64], dy: &mut [f
                 dp[n - 1] = 0.0;
             }
         }
+        PdeKind::SineGordon { c, mass_sq } => {
+            dq.copy_from_slice(p);
+            apply_d2(q, dx, bc, dp);
+            let c2 = c * c;
+            for i in 0..n {
+                dp[i] = c2 * dp[i] - mass_sq * q[i].sin();
+            }
+            if bc == BoundaryCondition::Dirichlet {
+                dq[0] = 0.0;
+                dq[n - 1] = 0.0;
+                dp[0] = 0.0;
+                dp[n - 1] = 0.0;
+            }
+        }
         PdeKind::Schrodinger { alpha, cubic } => {
             // dq/dt = -alpha * D2(p) + cubic * (q^2 + p^2) * p
             // dp/dt = +alpha * D2(q) - cubic * (q^2 + p^2) * q
@@ -248,6 +292,13 @@ fn eval_force_q(pde: PdeKind, bc: BoundaryCondition, dx: f64, q: &[f64], force: 
             for i in 0..n {
                 let qi = q[i];
                 force[i] = c2 * force[i] + sign * (mass_sq * qi + cubic * qi * qi * qi);
+            }
+        }
+        PdeKind::SineGordon { c, mass_sq } => {
+            apply_d2(q, dx, bc, force);
+            let c2 = c * c;
+            for i in 0..n {
+                force[i] = c2 * force[i] - mass_sq * q[i].sin();
             }
         }
         _ => unreachable!("eval_force_q called on non-second-order PDE"),
@@ -317,7 +368,10 @@ fn verlet_substep(
     let n = y.len() / 2;
     let (q, p) = y.split_at_mut(n);
     match pde {
-        PdeKind::Wave { .. } | PdeKind::KleinGordon { .. } | PdeKind::MaxwellCanonical { .. } => {
+        PdeKind::Wave { .. }
+        | PdeKind::KleinGordon { .. }
+        | PdeKind::SineGordon { .. }
+        | PdeKind::MaxwellCanonical { .. } => {
             eval_force_q(pde, bc, dx, q, force);
             let half_h = 0.5 * h;
             for i in 0..n {
@@ -584,10 +638,25 @@ fn rk45_integrate(
     Ok(())
 }
 
-/// Advance `(q, p)` by one step `dt` using an existing `PdeWorkspace`.
+/// Advance `(q, p)` by one step `dt` on `[0, 1]` using an existing `PdeWorkspace`.
 pub fn step_pde_in_place(
     pde: PdeKind,
     bc: BoundaryCondition,
+    dt: f64,
+    integrator: Integrator,
+    q: &mut [f64],
+    p: &mut [f64],
+    ws: &mut PdeWorkspace,
+) -> Result<(), String> {
+    step_pde_in_place_len(pde, bc, 1.0, dt, integrator, q, p, ws)
+}
+
+/// Advance `(q, p)` by one step `dt` on `[0, domain_len]` using an existing `PdeWorkspace`.
+#[allow(clippy::too_many_arguments)]
+pub fn step_pde_in_place_len(
+    pde: PdeKind,
+    bc: BoundaryCondition,
+    domain_len: f64,
     dt: f64,
     integrator: Integrator,
     q: &mut [f64],
@@ -598,7 +667,10 @@ pub fn step_pde_in_place(
     if p.len() != nx || ws.n != nx {
         return Err("Mismatched grid size in step_pde_in_place".to_string());
     }
-    let dx = bc.grid_dx(nx)?;
+    if !dt.is_finite() {
+        return Err(format!("dt must be finite, got {dt}"));
+    }
+    let dx = bc.grid_dx_with_len(nx, domain_len)?;
 
     ws.y[..nx].copy_from_slice(q);
     ws.y[nx..].copy_from_slice(p);
@@ -606,7 +678,6 @@ pub fn step_pde_in_place(
 
     match integrator {
         Integrator::Rk4 => {
-            // Choose safe internal substeps if CFL is tight
             let n_sub = suggest_explicit_substeps(pde, dx, dt);
             let h = dt / n_sub as f64;
             for _ in 0..n_sub {
@@ -614,6 +685,9 @@ pub fn step_pde_in_place(
             }
         }
         Integrator::Rk45 => {
+            if dt < 0.0 {
+                return Err(format!("Adaptive RK45 requires dt >= 0, got {dt}"));
+            }
             rk45_integrate(pde, bc, dx, dt, ws)?;
         }
         Integrator::Verlet => {
@@ -635,6 +709,15 @@ pub fn step_pde_in_place(
                 verlet_substep(pde, bc, dx, w1 * h, &mut ws.y, &mut ws.force)?;
             }
         }
+        Integrator::Yoshida6 => {
+            let n_sub = suggest_explicit_substeps(pde, dx, dt);
+            let h = dt / n_sub as f64;
+            for _ in 0..n_sub {
+                for &w in &YOSHIDA6_WEIGHTS {
+                    verlet_substep(pde, bc, dx, w * h, &mut ws.y, &mut ws.force)?;
+                }
+            }
+        }
     }
 
     q.copy_from_slice(&ws.y[..nx]);
@@ -645,13 +728,14 @@ pub fn step_pde_in_place(
 #[inline]
 fn suggest_explicit_substeps(pde: PdeKind, dx: f64, dt: f64) -> usize {
     let lambda_max = match pde {
-        PdeKind::Wave { c } | PdeKind::MaxwellCanonical { c } | PdeKind::KleinGordon { c, .. } => {
-            2.0 * c / dx
-        }
+        PdeKind::Wave { c }
+        | PdeKind::MaxwellCanonical { c }
+        | PdeKind::KleinGordon { c, .. }
+        | PdeKind::SineGordon { c, .. } => 2.0 * c / dx,
         PdeKind::Schrodinger { alpha, .. } => 4.0 * alpha / (dx * dx),
         PdeKind::MaxwellEB { c } => c / dx,
     };
-    let cfl = dt * lambda_max;
+    let cfl = dt.abs() * lambda_max;
     if cfl <= 0.12 {
         1
     } else {
@@ -659,7 +743,7 @@ fn suggest_explicit_substeps(pde: PdeKind, dx: f64, dt: f64) -> usize {
     }
 }
 
-/// Functional single-step wrapper.
+/// Functional single-step wrapper on `[0, 1]`.
 pub fn step_pde(
     pde: PdeKind,
     bc: BoundaryCondition,
@@ -668,17 +752,45 @@ pub fn step_pde(
     q: &[f64],
     p: &[f64],
 ) -> Result<(Vec<f64>, Vec<f64>), String> {
+    step_pde_len(pde, bc, 1.0, dt, integrator, q, p)
+}
+
+/// Functional single-step wrapper on `[0, domain_len]`.
+pub fn step_pde_len(
+    pde: PdeKind,
+    bc: BoundaryCondition,
+    domain_len: f64,
+    dt: f64,
+    integrator: Integrator,
+    q: &[f64],
+    p: &[f64],
+) -> Result<(Vec<f64>, Vec<f64>), String> {
     let mut q_out = q.to_vec();
     let mut p_out = p.to_vec();
     let mut ws = PdeWorkspace::new(q.len());
-    step_pde_in_place(pde, bc, dt, integrator, &mut q_out, &mut p_out, &mut ws)?;
+    step_pde_in_place_len(pde, bc, domain_len, dt, integrator, &mut q_out, &mut p_out, &mut ws)?;
     Ok((q_out, p_out))
 }
 
-/// Roll out a 1D PDE trajectory for `steps` steps, returning all `(steps + 1)` frames flattened `[steps + 1, nx]`.
+/// Roll out a 1D PDE trajectory on `[0, 1]` for `steps` steps, returning `[steps + 1, nx]`.
 pub fn rollout_pde(
     pde: PdeKind,
     bc: BoundaryCondition,
+    dt: f64,
+    integrator: Integrator,
+    q0: &[f64],
+    p0: &[f64],
+    steps: usize,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    rollout_pde_len(pde, bc, 1.0, dt, integrator, q0, p0, steps)
+}
+
+/// Roll out a 1D PDE trajectory on `[0, domain_len]` for `steps` steps, returning `[steps + 1, nx]`.
+#[allow(clippy::too_many_arguments)]
+pub fn rollout_pde_len(
+    pde: PdeKind,
+    bc: BoundaryCondition,
+    domain_len: f64,
     dt: f64,
     integrator: Integrator,
     q0: &[f64],
@@ -704,34 +816,38 @@ pub fn rollout_pde(
 
     let mut ws = PdeWorkspace::new(nx);
     for _ in 0..steps {
-        step_pde_in_place(pde, bc, dt, integrator, &mut q, &mut p, &mut ws)?;
+        step_pde_in_place_len(pde, bc, domain_len, dt, integrator, &mut q, &mut p, &mut ws)?;
         q_hist.extend_from_slice(&q);
         p_hist.extend_from_slice(&p);
     }
     Ok((q_hist, p_hist))
 }
 
-/// Compute exact discrete Hamiltonian energy consistent with the finite-difference operator `D2`.
-pub fn calculate_energy(
+/// Zero-allocation exact discrete Hamiltonian energy consistent with `D2`.
+pub fn calculate_energy_with_buf(
     pde: PdeKind,
     bc: BoundaryCondition,
     q: &[f64],
     p: &[f64],
     dx: f64,
+    d2_q: &mut [f64],
+    d2_p: &mut [f64],
 ) -> Result<f64, String> {
     let n = q.len();
-    if p.len() != n || n < 4 {
-        return Err("q and p must have matching length >= 4".to_string());
+    if p.len() != n || d2_q.len() != n || d2_p.len() != n || n < 4 {
+        return Err("q, p, and scratch buffers must have matching length >= 4".to_string());
     }
-    let mut d2_q = vec![0.0; n];
-    let mut d2_p = vec![0.0; n];
+    if !dx.is_finite() || dx <= 0.0 {
+        return Err(format!("dx must be finite and > 0, got {dx}"));
+    }
 
     match pde {
         PdeKind::Wave { c } | PdeKind::MaxwellCanonical { c } => {
-            apply_d2(q, dx, bc, &mut d2_q);
+            apply_d2(q, dx, bc, d2_q);
+            let c2 = c * c;
             let mut sum = 0.0;
             for i in 0..n {
-                sum += 0.5 * (p[i] * p[i] - c * c * q[i] * d2_q[i]);
+                sum += 0.5 * (p[i] * p[i] - c2 * q[i] * d2_q[i]);
             }
             Ok(sum * dx)
         }
@@ -741,20 +857,31 @@ pub fn calculate_energy(
             cubic,
             focusing,
         } => {
-            apply_d2(q, dx, bc, &mut d2_q);
+            apply_d2(q, dx, bc, d2_q);
+            let c2 = c * c;
             let sign = if focusing { -1.0 } else { 1.0 };
             let mut sum = 0.0;
             for i in 0..n {
                 let qi = q[i];
                 let q2 = qi * qi;
                 let pot = sign * (0.5 * mass_sq * q2 + 0.25 * cubic * q2 * q2);
-                sum += 0.5 * p[i] * p[i] - 0.5 * c * c * qi * d2_q[i] + pot;
+                sum += 0.5 * p[i] * p[i] - 0.5 * c2 * qi * d2_q[i] + pot;
+            }
+            Ok(sum * dx)
+        }
+        PdeKind::SineGordon { c, mass_sq } => {
+            apply_d2(q, dx, bc, d2_q);
+            let c2 = c * c;
+            let mut sum = 0.0;
+            for i in 0..n {
+                let pot = mass_sq * (1.0 - q[i].cos());
+                sum += 0.5 * p[i] * p[i] - 0.5 * c2 * q[i] * d2_q[i] + pot;
             }
             Ok(sum * dx)
         }
         PdeKind::Schrodinger { alpha, cubic } => {
-            apply_d2(q, dx, bc, &mut d2_q);
-            apply_d2(p, dx, bc, &mut d2_p);
+            apply_d2(q, dx, bc, d2_q);
+            apply_d2(p, dx, bc, d2_p);
             let mut sum = 0.0;
             for i in 0..n {
                 let mag2 = q[i] * q[i] + p[i] * p[i];
@@ -774,6 +901,50 @@ pub fn calculate_energy(
     }
 }
 
+/// Compute exact discrete Hamiltonian energy consistent with the finite-difference operator `D2`.
+pub fn calculate_energy(
+    pde: PdeKind,
+    bc: BoundaryCondition,
+    q: &[f64],
+    p: &[f64],
+    dx: f64,
+) -> Result<f64, String> {
+    let n = q.len();
+    let mut d2_q = vec![0.0; n];
+    let mut d2_p = vec![0.0; n];
+    calculate_energy_with_buf(pde, bc, q, p, dx, &mut d2_q, &mut d2_p)
+}
+
+/// Compute discrete U(1) Noether mass `M = dx * sum(q^2 + p^2)`.
+pub fn calculate_mass(q: &[f64], p: &[f64], dx: f64) -> Result<f64, String> {
+    if q.len() != p.len() || q.is_empty() {
+        return Err("q and p must have matching non-zero length".to_string());
+    }
+    let sum: f64 = q
+        .iter()
+        .zip(p.iter())
+        .map(|(&qi, &pi)| qi * qi + pi * pi)
+        .sum();
+    Ok(sum * dx)
+}
+
+/// Compute discrete canonical field momentum `P = -dx * sum(p * D1(q))` (conserved on periodic domains).
+pub fn calculate_momentum(
+    q: &[f64],
+    p: &[f64],
+    dx: f64,
+    bc: BoundaryCondition,
+) -> Result<f64, String> {
+    let n = q.len();
+    if p.len() != n || n < 4 {
+        return Err("q and p must have matching length >= 4".to_string());
+    }
+    let mut dq = vec![0.0; n];
+    apply_d1_central(q, dx, bc, &mut dq);
+    let sum: f64 = p.iter().zip(dq.iter()).map(|(&pi, &dqi)| -pi * dqi).sum();
+    Ok(sum * dx)
+}
+
 /// Recover `(E, B)` physical electromagnetic fields from canonical vector potential `(A, E)`.
 ///
 /// Here `A` satisfies `A_t = E`, `E_t = c^2 A_xx`, and `B = c * dA/dx` so `E_t = c B_x, B_t = c E_x`.
@@ -786,23 +957,76 @@ pub fn maxwell_eb_from_ae(
 ) -> (Vec<f64>, Vec<f64>) {
     let n = a.len();
     let mut b = vec![0.0; n];
-    apply_d1_central(a, dx, bc, &mut b);
-    if bc == BoundaryCondition::Dirichlet && n >= 2 {
-        // One-sided 2nd-order derivatives at boundaries for exact field recovery
-        b[0] = (-3.0 * a[0] + 4.0 * a[1] - a[2]) / (2.0 * dx);
-        b[n - 1] = (3.0 * a[n - 1] - 4.0 * a[n - 2] + a[n - 3]) / (2.0 * dx);
-    }
-    for v in &mut b {
-        *v *= c;
+    if n >= 2 {
+        apply_d1_central(a, dx, bc, &mut b);
+        if bc == BoundaryCondition::Dirichlet {
+            if n >= 3 {
+                // One-sided 2nd-order derivatives at boundaries for exact field recovery
+                b[0] = (-3.0 * a[0] + 4.0 * a[1] - a[2]) / (2.0 * dx);
+                b[n - 1] = (3.0 * a[n - 1] - 4.0 * a[n - 2] + a[n - 3]) / (2.0 * dx);
+            } else {
+                let slope = (a[1] - a[0]) / dx;
+                b[0] = slope;
+                b[1] = slope;
+            }
+        }
+        for v in &mut b {
+            *v *= c;
+        }
     }
     (e.to_vec(), b)
 }
 
-/// Compute initial reference frequency helper for sanity tests.
-#[allow(dead_code)]
-pub fn exact_wave_mode_energy(k: usize, c: f64) -> f64 {
-    let _ = (k, c, PI);
-    0.0
+/// Exact analytical Sine-Gordon standing breather solution `(q(x, t), p(x, t))`
+/// for `q_tt - c^2 q_xx + m^2 sin(q) = 0` with `0 < omega < 1`.
+pub fn exact_sine_gordon_breather(
+    x: &[f64],
+    t: f64,
+    c: f64,
+    mass: f64,
+    omega: f64,
+    x0: f64,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    if !(0.0 < omega && omega < 1.0) {
+        return Err(format!("breather omega must lie in (0, 1), got {omega}"));
+    }
+    if c <= 0.0 || mass <= 0.0 {
+        return Err("c and mass must be positive".to_string());
+    }
+    let gamma = (1.0 - omega * omega).sqrt();
+    let ratio = gamma / omega;
+    let tau = mass * t;
+    let sin_wt = (omega * tau).sin();
+    let cos_wt = (omega * tau).cos();
+    let mut q = Vec::with_capacity(x.len());
+    let mut p = Vec::with_capacity(x.len());
+    for &xj in x {
+        let xi = (mass / c) * (xj - x0);
+        let ch = xi.mul_add(gamma, 0.0).cosh();
+        let u = ratio * sin_wt / ch;
+        let du_dt = mass * gamma * cos_wt / ch;
+        q.push(4.0 * u.atan());
+        p.push(4.0 * du_dt / (1.0 + u * u));
+    }
+    Ok((q, p))
+}
+
+/// Exact discrete eigenmode energy for the linear wave equation on mode `k`.
+pub fn exact_wave_mode_energy(k: usize, c: f64, nx: usize, bc: BoundaryCondition, domain_len: f64) -> Result<f64, String> {
+    let dx = bc.grid_dx_with_len(nx, domain_len)?;
+    let mu = match bc {
+        BoundaryCondition::Dirichlet => {
+            let m = (nx - 2) as f64;
+            let s = (PI * k as f64 / (2.0 * (m + 1.0))).sin();
+            (4.0 / (dx * dx)) * s * s
+        }
+        BoundaryCondition::Periodic => {
+            let s = (PI * k as f64 / nx as f64).sin();
+            (4.0 / (dx * dx)) * s * s
+        }
+    };
+    // Unit-amplitude q(x,0) = sin(...) mode energy: (domain_len / 4) * c^2 * mu
+    Ok(0.25 * domain_len * c * c * mu)
 }
 
 #[cfg(test)]
@@ -848,6 +1072,13 @@ mod tests {
                 BoundaryCondition::Dirichlet,
             ),
             (
+                PdeKind::SineGordon {
+                    c: 0.2,
+                    mass_sq: 1.0,
+                },
+                BoundaryCondition::Dirichlet,
+            ),
+            (
                 PdeKind::Schrodinger {
                     alpha: 0.1,
                     cubic: 0.5,
@@ -874,5 +1105,100 @@ mod tests {
                 "Energy drift too large for {pde:?} ({bc:?}): rel={rel}"
             );
         }
+    }
+
+    #[test]
+    fn test_yoshida6_order_and_sine_gordon_breather() {
+        // Check Yoshida6 algebraic order conditions
+        let s1: f64 = YOSHIDA6_WEIGHTS.iter().sum();
+        let s3: f64 = YOSHIDA6_WEIGHTS.iter().map(|w| w.powi(3)).sum();
+        let s5: f64 = YOSHIDA6_WEIGHTS.iter().map(|w| w.powi(5)).sum();
+        assert!((s1 - 1.0).abs() < 1e-15);
+        assert!(s3.abs() < 1e-14);
+        assert!(s5.abs() < 1e-14);
+
+        // Empirical order on nonlinear Sine-Gordon (keep CFL <= 0.12 so n_sub = 1 for both dt values!)
+        let pde = PdeKind::SineGordon {
+            c: 0.05,
+            mass_sq: 4.0,
+        };
+        let bc = BoundaryCondition::Dirichlet;
+        let nx = 16;
+        let (q0, p0) = test_wave_ic(nx, bc);
+        let t_final = 0.8;
+        let (qh_r, ph_r) = rollout_pde(pde, bc, 0.002, Integrator::Yoshida6, &q0, &p0, 400).unwrap();
+        let q_ref = &qh_r[400 * nx..];
+        let p_ref = &ph_r[400 * nx..];
+        let err_at = |integ: Integrator, dt: f64| -> f64 {
+            let steps = (t_final / dt).round() as usize;
+            let (qh, ph) = rollout_pde(pde, bc, dt, integ, &q0, &p0, steps).unwrap();
+            let qe = &qh[steps * nx..];
+            let pe = &ph[steps * nx..];
+            qe.iter()
+                .zip(q_ref.iter())
+                .chain(pe.iter().zip(p_ref.iter()))
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f64>()
+                .sqrt()
+        };
+        // 2*c/dx = 2*0.05*15 = 1.5; dt=0.08 -> cfl=0.12 (n_sub=1), dt=0.04 -> cfl=0.06 (n_sub=1)
+        let e1 = err_at(Integrator::Yoshida6, 0.08);
+        let e2 = err_at(Integrator::Yoshida6, 0.04);
+        let order6 = (e1 / e2).log2();
+        assert!(
+            order6 > 5.7 && order6 < 6.3,
+            "Expected Yoshida6 empirical order ~6.0, got {order6} (e1={e1}, e2={e2})"
+        );
+
+        // Exact Sine-Gordon standing breather soliton check on [0, 32]
+        let domain_len = 32.0;
+        let nx_b = 256;
+        let dx_b = bc.grid_dx_with_len(nx_b, domain_len).unwrap();
+        let x: Vec<f64> = (0..nx_b).map(|i| i as f64 * dx_b).collect();
+        let (qb0, pb0) = exact_sine_gordon_breather(&x, 0.0, 1.0, 1.0, 0.6, 16.0).unwrap();
+        let (qb_exact, pb_exact) =
+            exact_sine_gordon_breather(&x, 1.0, 1.0, 1.0, 0.6, 16.0).unwrap();
+        let pde_b = PdeKind::SineGordon {
+            c: 1.0,
+            mass_sq: 1.0,
+        };
+        let (qh_b, ph_b) =
+            rollout_pde_len(pde_b, bc, domain_len, 0.01, Integrator::Yoshida6, &qb0, &pb0, 100)
+                .unwrap();
+        let qb_num = &qh_b[100 * nx_b..];
+        let pb_num = &ph_b[100 * nx_b..];
+        let max_err = qb_num
+            .iter()
+            .zip(qb_exact.iter())
+            .chain(pb_num.iter().zip(pb_exact.iter()))
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(max_err < 1e-2, "Breather soliton error too large: {max_err}");
+    }
+
+    #[test]
+    fn test_maxwell_eb_from_ae_small_n_and_noether_invariants() {
+        // Guard regression: n=2 previously panicked with out-of-bounds index
+        let (e2, b2) = maxwell_eb_from_ae(&[0.0, 1.0], &[0.5, 0.5], 1.0, 1.0, BoundaryCondition::Dirichlet);
+        assert_eq!(e2.len(), 2);
+        assert_eq!(b2.len(), 2);
+        assert!((b2[0] - 1.0).abs() < 1e-12);
+
+        // Verify periodic NLS preserves U(1) mass and canonical momentum approximately
+        let nx = 64;
+        let bc = BoundaryCondition::Periodic;
+        let dx = bc.grid_dx(nx).unwrap();
+        let (q0, p0) = test_wave_ic(nx, bc);
+        let pde = PdeKind::Schrodinger {
+            alpha: 0.1,
+            cubic: 0.5,
+        };
+        let m0 = calculate_mass(&q0, &p0, dx).unwrap();
+        let (qh, ph) = rollout_pde(pde, bc, 0.001, Integrator::Yoshida6, &q0, &p0, 500).unwrap();
+        let m1 = calculate_mass(&qh[500 * nx..], &ph[500 * nx..], dx).unwrap();
+        assert!((m1 - m0).abs() / m0 < 1e-10);
+        let mom0 = calculate_momentum(&q0, &p0, dx, bc).unwrap();
+        let mom1 = calculate_momentum(&qh[500 * nx..], &ph[500 * nx..], dx, bc).unwrap();
+        assert!((mom1 - mom0).abs() < 1e-3);
     }
 }

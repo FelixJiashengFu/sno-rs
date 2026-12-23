@@ -12,7 +12,7 @@
   <img alt="Rust 1.80+ PyO3" src="https://img.shields.io/badge/Rust-1.80%2B%20%C2%B7%20PyO3-1b5e91?style=flat-square">
   <img alt="Python 3.10+ PyTorch" src="https://img.shields.io/badge/Python-3.10%2B%20%C2%B7%20PyTorch-2a47a8?style=flat-square">
   <a href="https://github.com/FelixJiashengFu/sno-rs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/FelixJiashengFu/sno-rs/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="scripts/verify_math.py"><img alt="数学核验 27 项通过" src="https://img.shields.io/badge/%E6%95%B0%E5%AD%A6%E6%A0%B8%E9%AA%8C-27%20%2F%2027-0f7466?style=flat-square"></a>
+  <a href="scripts/verify_math.py"><img alt="数学核验 40 项通过" src="https://img.shields.io/badge/%E6%95%B0%E5%AD%A6%E6%A0%B8%E9%AA%8C-40%20%2F%2040-0f7466?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-3c7a1e?style=flat-square"></a>
 </p>
 
@@ -274,6 +274,44 @@ w_0 = -\frac{2^{1/3}}{2 - 2^{1/3}} \approx -1.7024143839193153.
 | **Dirichlet DST** (`L=3, w=108`) | 2,313,255 | **2.265 s** / **0.866 s** | 52.880 s / 30.438 s | 34.192 s | **23.35×** / **35.17×** | **15.10×** |
 | **Periodic FFT** (`L=4, w=76`) | 2,256,327 | **2.481 s** / **0.913 s** | 83.635 s / 42.723 s | 43.045 s | **33.71×** / **46.78×** | **17.35×** |
 
+### 7.3 v0.2 深度强化：可微谱折叠训练、对称复合、$`U(1)`$-SNO、Sine–Gordon 与零样本超分辨
+
+以下 v0.2 实测数据均由 [`benchmarks/run_v2_experiments.py`](benchmarks/run_v2_experiments.py) 记录于 [`benchmarks/results_v2.json`](benchmarks/results_v2.json)（Windows x86_64 CPU，Python 3.12.16，PyTorch 2.16.0+cpu，Rust 1.100.1）。第 7.1–7.2 节历史 Apple Silicon 数据原样保留于 [`benchmarks/results.json`](benchmarks/results.json)。
+
+<p align="center">
+  <img src="docs/figures/fig5_folding_and_compositions.png" width="96%" alt="图 5：可微精确谱折叠训练加速、对称复合收敛阶与零样本超分辨迁移">
+</p>
+
+- **可微分精确谱折叠（零近似，`fwd=6.7e-16, grad=2.7e-15`）**：在 `nx=100, B=128, modes=24, L=3` 下，完整 `fwd + bwd + AdamW` 训练步加速比为 **3.22×**（`W=16`）、**3.82×**（`W=32`）、**5.32×**（`W=48`）。
+- **时间可逆对称复合（零额外参数）**：实测算子分裂阶精确吻合 **`[1.01, 1.00, 1.00]`**（`sequential`，`rev=4.15e-5`）、**`[2.00, 2.00, 2.00]`**（`strang`，`rev=1.39e-17`）与 **`[4.00, 4.00, 4.00]`**（`yoshida4`，`rev=2.78e-17`）。
+- **零样本超分辨迁移**：仅在 `nx=64` 上训练的 Sine–Gordon `SNO-DST (strang)` 直接迁移至 `nx=64, 100, 128, 200`，归一化误差 `L²/√nx@500` 仅从 `0.0731` 变至 `0.0737`（跨 3.1 倍网格加密变动 **< 0.9%**）。
+- **双精度 `RustSNOEngineF64` 与快速 FFT DST-I**：1,000 步推演（`B=10, 814,659 参数`）下，`Rust f32`（**0.183 s**）较展开 PyTorch（`8.313 s`）快 **45.5×**、较折叠 PyTorch（`3.462 s`）快 **19.0×**，而双精度 `Rust f64`（**0.197 s**）仅慢 **7.7%**；预热稳态 5,000 样本数据生成（`wave` / `klein_gordon` / `sine_gordon`）相对 SciPy 提速 **184×–306×**。
+
+<p align="center">
+  <img src="docs/figures/fig6_u1_nls_and_sine_gordon.png" width="96%" alt="图 6：立方 NLS U(1) 质量守恒、Sine-Gordon 多步消融、解析呼吸子孤子与 Yoshida-6 阶梯">
+</p>
+
+#### 立方 NLS（`~14.5k` 实数参数，1,000 步推演，同时评测能量与 $`U(1)`$ 质量）
+
+| 模型 | 实数参数 | Test MSE | 第 1000 步 $`L^2`$ | 第 1000 步 $`\lvert\Delta H/H_0\rvert`$ | 第 1000 步 $`\lvert\Delta M/M_0\rvert`$ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`U1-SNO (ours)`** | 14,566 | **`3.899e-10`** | **`1.438e-01`** | **`1.078e-03`** | **`2.340e-04`** |
+| `SNO-FFT (strang)` | 14,566 | `3.369e-09` | `3.300e-01` | `2.466e-03` | `1.639e-02` |
+| `NonSymp-Shear` | 15,650 | `5.884e-07` | `6.452e-01` | `1.344e-02` | `3.762e-02` |
+| `Residual-FNO` | 13,839 | `7.370e-08` | `9.636e-01` | `3.873e-01` | `5.031e-02` |
+
+#### Sine–Gordon（`~22k` 实数参数，7 模型对比，多步 `k=4` 与哈密顿罚项）
+
+| 模型 | 实数参数 | 第 1000 步 $`L^2`$ | 第 1000 步 $`\lvert\Delta H/H_0\rvert`$ |
+| :--- | :---: | :---: | :---: |
+| **`SNO-DST (strang, k=1)`** | 22,053 | **`5.776e-01`** | `8.830e-03` |
+| **`SNO-DST (strang, k=4+H)`** | 22,053 | `6.958e-01` | **`3.346e-03`** |
+| `SNO-DST (strang, k=4)` | 22,053 | `7.106e-01` | `9.291e-03` |
+| `SNO-DST (seq, k=1)` | 22,053 | `7.028e-01` | `6.420e-03` |
+| `Residual-FNO` | 21,666 | `2.267e+00` | `3.892e-01` |
+| `CNO-Residual` | 20,927 | `6.246e+00` | `1.290e+00` |
+| `DeepONet-Residual` | 22,271 | `4.451e+00` | `1.005e-02` |
+
 ---
 
 ## 8. 安装与快速开始
@@ -324,12 +362,12 @@ traj = engine.rollout(inputs[:10], steps=3000, record_steps=[0, 1000, 2000, 3000
 ### CLI 与全套验证命令
 
 ```bash
-sno-rs verify --boundary dirichlet --sa-layers 3
-sno-rs benchmark --samples 2000 --steps 1000
+sno-rs verify --boundary dirichlet --sa-layers 3 --composition strang --folded
+sno-rs benchmark --samples 2000 --steps 1000 --composition strang
 
-cargo test -p sno-core --release      # 5/5 Rust 核心单元测试（精确折叠等价性、不定谱、有限差分保辛性、Yoshida4 守恒）
-pytest -q                             # 46/46 Python 集成测试（SciPy 一致性、PyTorch-vs-Rust 逐层对齐、autograd 保辛性）
-python scripts/verify_math.py         # 27/27 数学与物理定理第一性原理独立核验
+cargo test -p sno-core --release      # 11/11 Rust 核心单元测试（精确谱折叠、快 FFT DST-I、对称复合、U(1)、SG、Yoshida6）
+pytest -q                             # 90/90 Python 集成测试（SciPy 对齐、可微折叠、f32/f64 对齐、U(1)、SG）
+python scripts/verify_math.py         # 40/40 数学与物理定理第一性原理独立核验
 ```
 
 ---

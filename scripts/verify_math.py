@@ -23,10 +23,19 @@ from sno_rs import (
     PdeConfig,
     SelfAdjointLinearFNO1d,
     SymplecticFNO1d,
+    U1EquivariantSNO1d,
     calculate_energy,
+    calculate_mass,
+    check_folding_parity,
+    check_inverse_consistency,
     check_self_adjoint,
+    check_symplectic_spectrum,
     check_symplecticity,
+    check_time_reversibility,
+    check_u1_mass_conservation,
     count_real_parameters,
+    exact_sine_gordon_breather,
+    exact_wave_mode_energy,
     grid_dx,
     maxwell_eb_from_ae,
     random_initial_condition,
@@ -577,6 +586,189 @@ def main() -> int:
         "27_real_parameter_counting",
         real_per - naive_per == 2048 and real_dir == naive_per,
         f"periodic real={real_per} vs naive={naive_per} (+{real_per - naive_per}), dirichlet real={real_dir}",
+    )
+
+    # 28 & 29. Differentiable Exact Spectral Folding forward + backward autograd gradient parity
+    for idx, bnd in ((28, "dirichlet"), (29, "periodic")):
+        torch.manual_seed(300 + idx)
+        op_f = SelfAdjointLinearFNO1d(modes=10, width=8, n_layers=3, boundary=bnd)
+        frep = check_folding_parity(op_f, nx=24, dtype=torch.float64)
+        check(
+            f"{idx}_folded_autograd_grad_parity_{bnd}",
+            frep.max_forward_error < 1e-12 and frep.max_grad_error < 1e-12,
+            f"fwd={frep.max_forward_error:.3e}, grad={frep.max_grad_error:.3e}",
+        )
+
+    # 30. Strang symmetric composition: exact time-reversibility, closed-form inverse & symplecticity
+    torch.manual_seed(130)
+    m_strang = SymplecticFNO1d(
+        n_blocks=3, modes=8, width=6, sa_layers=3, mlp_hidden=(8, 8), activation="gelu",
+        dt=0.05, boundary="dirichlet", use_linear_term=True, composition="strang", folded=True,
+    )
+    sr_str = check_symplecticity(m_strang, nx=14, boundary="dirichlet", dtype=torch.float64)
+    rev_str = check_time_reversibility(m_strang, nx=20, dtype=torch.float64)
+    inv_str = check_inverse_consistency(m_strang, nx=20, dtype=torch.float64)
+    check(
+        "30_strang_composition_reversibility_inverse",
+        sr_str.max_abs_error < 1e-12 and sr_str.det_error < 1e-12 and rev_str < 1e-12 and inv_str < 1e-12,
+        f"symp={sr_str.max_abs_error:.3e}, det_err={sr_str.det_error:.3e}, rev={rev_str:.3e}, inv={inv_str:.3e}",
+    )
+
+    # 31. Yoshida-4 composition of Strang shear blocks
+    torch.manual_seed(131)
+    m_y4 = SymplecticFNO1d(
+        n_blocks=3, modes=8, width=6, sa_layers=3, mlp_hidden=(8, 8), activation="silu",
+        dt=0.05, boundary="dirichlet", use_linear_term=True, composition="yoshida4", folded=True,
+    )
+    sr_y4 = check_symplecticity(m_y4, nx=14, boundary="dirichlet", dtype=torch.float64)
+    rev_y4 = check_time_reversibility(m_y4, nx=20, dtype=torch.float64)
+    check(
+        "31_yoshida4_composition_reversibility_symplectic",
+        sr_y4.max_abs_error < 1e-12 and sr_y4.det_error < 1e-12 and rev_y4 < 1e-12,
+        f"symp={sr_y4.max_abs_error:.3e}, det_err={sr_y4.det_error:.3e}, rev={rev_y4:.3e}",
+    )
+
+    # 32. Symplectic Eigenvalue Pairing Theorem (mu <-> 1/mu) vs Residual-FNO violation
+    spec_sno = check_symplectic_spectrum(m_strang, nx=14, boundary="dirichlet", dtype=torch.float64)
+    rfno_p = FNO1d(in_channels=2, out_channels=2, modes=6, width=8, n_layers=3, residual=True, dt=1.0)
+    spec_rfno = check_symplectic_spectrum(rfno_p, nx=14, boundary="periodic", dtype=torch.float64)
+    check(
+        "32_symplectic_eigenvalue_pairing_theorem",
+        spec_sno.max_pairing_error < 1e-11 and spec_rfno.max_pairing_error > 1e-3,
+        f"SNO pair_err={spec_sno.max_pairing_error:.3e}, Residual-FNO pair_err={spec_rfno.max_pairing_error:.3e}",
+    )
+
+    # 33. RustSNOEngineF64 double-precision parity & folded_spectrum() exact match
+    m_strang64 = _cast_double(m_strang)
+    eng64 = m_strang64.to_rust_engine_f64(nx=24)
+    u64 = (np.random.default_rng(33).standard_normal((2, 2, 24)) * 0.2).astype(np.float64)
+    u64[..., 0] = u64[..., -1] = 0.0
+    with torch.no_grad():
+        y64_pt = m_strang64(torch.from_numpy(u64)).numpy()
+        lhi_pt, lmodes_pt = m_strang64.fnos[0].fold_multipliers(24)
+    y64_rs = eng64.forward(u64)
+    fspec = eng64.folded_spectrum()[0]
+    p64_err = float(np.max(np.abs(y64_pt - y64_rs)))
+    sp_err = max(abs(fspec["lambda_hi"] - float(lhi_pt.item())), float(np.max(np.abs(fspec["lambda_modes"] - lmodes_pt.numpy()))))
+    check(
+        "33_rust_f64_engine_and_folded_spectrum_parity",
+        p64_err < 1e-12 and sp_err < 1e-12,
+        f"f64 fwd_err={p64_err:.3e}, spectrum_err={sp_err:.3e}",
+    )
+
+    # 34 & 35. U(1)-Equivariant Symplectic Neural Operator (periodic & dirichlet)
+    for idx, bnd in ((34, "periodic"), (35, "dirichlet")):
+        torch.manual_seed(200 + idx)
+        u1_m = U1EquivariantSNO1d(
+            n_blocks=2, modes=6, width=6, sa_layers=3, mlp_hidden=(8, 8),
+            activation="gelu", dt=0.05, boundary=bnd, composition="strang",
+        )
+        u1_sym = check_symplecticity(u1_m, nx=14, boundary=bnd, dtype=torch.float64)
+        u1_mass = check_u1_mass_conservation(u1_m, steps=50, nx=20, dtype=torch.float64)
+        u1_64 = _cast_double(u1_m)
+        u1_eng = u1_64.to_rust_engine_f64(nx=20)
+        u_t = (np.random.default_rng(idx).standard_normal((2, 2, 20)) * 0.2).astype(np.float64)
+        if bnd == "dirichlet":
+            u_t[..., 0] = u_t[..., -1] = 0.0
+        with torch.no_grad():
+            yt_u1 = u1_64(torch.from_numpy(u_t)).numpy()
+        yr_u1 = u1_eng.forward(u_t)
+        u1_par = float(np.max(np.abs(yt_u1 - yr_u1)))
+        check(
+            f"{idx}_u1_equivariant_sno_{bnd}",
+            u1_sym.max_abs_error < 1e-12 and u1_mass < 1e-12 and u1_par < 1e-12,
+            f"symp={u1_sym.max_abs_error:.3e}, mass_drift={u1_mass:.3e}, rust_f64={u1_par:.3e}",
+        )
+
+    # 36. Sine-Gordon discrete Hamiltonian variational derivative & Yoshida6 1000-step conservation
+    pde_sg = PdeConfig.sine_gordon(c=0.2, mass_sq=1.0, boundary="dirichlet", integrator="yoshida6")
+    u_sg = random_initial_condition(nx=64, max_degree=8, boundary="dirichlet", scale=0.8, seed=41)
+    q_sg, p_sg = u_sg[0].copy(), u_sg[1].copy()
+    dx_sg = grid_dx(64, "dirichlet")
+    act_sg = np.arange(1, 63)
+    eps = 1e-5
+    dH_dq = np.zeros_like(q_sg)
+    for ii in act_sg:
+        qp, qm = q_sg.copy(), q_sg.copy()
+        qp[ii] += eps
+        qm[ii] -= eps
+        dH_dq[ii] = (calculate_energy(pde_sg, qp, p_sg, dx=dx_sg) - calculate_energy(pde_sg, qm, p_sg, dx=dx_sg)) / (2.0 * eps * dx_sg)
+    pt_sg = (pde_sg.c ** 2) * _apply_d2_np(q_sg, dx_sg, "dirichlet") - pde_sg.mass_sq * np.sin(q_sg)
+    sg_ham_err = float(np.max(np.abs(pt_sg[act_sg] + dH_dq[act_sg])))
+    e0_sg = calculate_energy(pde_sg, q_sg, p_sg, dx=dx_sg)
+    qh_sg, ph_sg = rollout_pde(pde_sg, q_sg, p_sg, dt=0.001, steps=1000, integrator="yoshida6")
+    e1_sg = calculate_energy(pde_sg, qh_sg[-1], ph_sg[-1], dx=dx_sg)
+    sg_drift = abs(e1_sg - e0_sg) / (abs(e0_sg) + 1e-12)
+    check(
+        "36_sine_gordon_hamiltonian_yoshida6",
+        sg_ham_err < 1e-8 and sg_drift < 1e-10,
+        f"Hamilton eq err={sg_ham_err:.3e}, 1000-step rel |dE/E0|={sg_drift:.3e}",
+    )
+
+    # 37. Exact analytical Sine-Gordon standing breather soliton check on [0, 32]
+    L_b = 32.0
+    nx_b = 256
+    x_b = x_grid(nx_b, "dirichlet", domain_len=L_b)
+    qb0, pb0 = exact_sine_gordon_breather(x_b, t=0.0, c=1.0, mass=1.0, omega=0.6, x0=16.0)
+    qb_ref, pb_ref = exact_sine_gordon_breather(x_b, t=2.0, c=1.0, mass=1.0, omega=0.6, x0=16.0)
+    pde_b = PdeConfig.sine_gordon(c=1.0, mass_sq=1.0, boundary="dirichlet", integrator="yoshida6", domain_len=L_b)
+    qh_b, ph_b = rollout_pde(pde_b, qb0, pb0, dt=0.01, steps=200, integrator="yoshida6")
+    br_err = max(float(np.max(np.abs(qh_b[-1] - qb_ref))), float(np.max(np.abs(ph_b[-1] - pb_ref))))
+    check("37_sine_gordon_analytical_breather_soliton", br_err < 1.5e-2, f"max soliton err (T=2.0, nx=256)={br_err:.3e}")
+
+    # 38. Yoshida-6 order conditions & empirical order ~6.0
+    y6_w = [
+        0.7845136104775573, 0.23557321335935813, -1.177679984178871,
+        1.3151863206839112,
+        -1.177679984178871, 0.23557321335935813, 0.7845136104775573,
+    ]
+    s1 = abs(sum(y6_w) - 1.0)
+    s3 = abs(sum(w ** 3 for w in y6_w))
+    s5 = abs(sum(w ** 5 for w in y6_w))
+    pde_y6 = PdeConfig.sine_gordon(c=0.05, mass_sq=4.0, boundary="dirichlet")
+    u_y6 = random_initial_condition(nx=16, max_degree=6, boundary="dirichlet", scale=0.6, seed=55)
+    qhr, phr = rollout_pde(pde_y6, u_y6[0], u_y6[1], dt=0.002, steps=400, integrator="yoshida6")
+    def _sg_err(dt_s: float) -> float:
+        ns = int(round(0.8 / dt_s))
+        qi, pi = rollout_pde(pde_y6, u_y6[0], u_y6[1], dt=dt_s, steps=ns, integrator="yoshida6")
+        return float(np.sqrt(np.sum((qi[-1] - qhr[-1]) ** 2 + (pi[-1] - phr[-1]) ** 2)))
+    ey1, ey2 = _sg_err(0.08), _sg_err(0.04)
+    ord_y6 = math.log2(ey1 / ey2)
+    check(
+        "38_yoshida6_order_conditions_and_convergence",
+        s1 < 1e-15 and s3 < 1e-14 and s5 < 1e-14 and 5.7 <= ord_y6 <= 6.3,
+        f"S1={s1:.1e}, S3={s3:.1e}, S5={s5:.1e}, emp_order={ord_y6:.3f}",
+    )
+
+    # 39. exact_wave_mode_energy vs discrete SBP energy
+    x_w = x_grid(64, "dirichlet")
+    qw = np.sin(4.0 * math.pi * x_w)
+    pw = np.zeros_like(qw)
+    ew_num = calculate_energy(PdeConfig.wave(c=0.35, boundary="dirichlet"), qw, pw)
+    ew_ana = exact_wave_mode_energy(k=4, c=0.35, nx=64, boundary="dirichlet")
+    ew_err = abs(ew_num - ew_ana)
+    check("39_exact_wave_mode_energy_sbp", ew_err < 1e-12, f"|E_SBP - E_formula|={ew_err:.3e}")
+
+    # 40. Fast O(M log M) odd-extension FFT DST-I kernel triggered at nx=256 (modes=64)
+    torch.manual_seed(404)
+    m_big = _cast_double(
+        SymplecticFNO1d(
+            n_blocks=1, modes=64, width=6, sa_layers=3, mlp_hidden=(8,),
+            dt=0.01, boundary="dirichlet", use_linear_term=False, folded=True,
+        )
+    )
+    eng_big = m_big.to_rust_engine_f64(nx=256)
+    big_spec = eng_big.folded_spectrum()[0]
+    u_big = (np.random.default_rng(40).standard_normal((1, 2, 256)) * 0.15).astype(np.float64)
+    u_big[..., 0] = u_big[..., -1] = 0.0
+    with torch.no_grad():
+        yb_pt = m_big(torch.from_numpy(u_big)).numpy()
+    yb_rs = eng_big.forward(u_big)
+    big_err = float(np.max(np.abs(yb_pt - yb_rs)))
+    check(
+        "40_fast_fft_dst1_large_grid_parity",
+        bool(big_spec["uses_fast_dst"]) and big_err < 1e-12,
+        f"nx=256 uses_fast_dst={big_spec['uses_fast_dst']}, f64 err={big_err:.3e}",
     )
 
     n_pass = sum(1 for _, ok, _ in results if ok)

@@ -249,7 +249,7 @@ def _build_hero_svg(results: Dict, lang: str) -> str:
 
     # Text labels (XML-escaped!)
     esc = lambda s: html.escape(s, quote=False)
-    t_badge = esc("5 Rust + 46 Pytest + 27 Math ✓" if not is_zh else "5 Rust + 46 Pytest + 27 数学核验 ✓")
+    t_badge = esc("11 Rust + 90 Pytest + 40 Math ✓" if not is_zh else "11 Rust + 90 Pytest + 40 数学核验 ✓")
     t_left_title = esc("Confining Klein–Gordon · 1,000-Step Energy Drift" if not is_zh else "约束型 Klein–Gordon · 1000 步哈密顿能量漂移")
     t_left_sub = esc("Matched ~42k real params · 10 MC trials · log₁₀ |ΔH(t) / H(0)|" if not is_zh else "实数参数对齐 (~42k) · 10 组初值平均 · log₁₀ |ΔH(t) / H(0)|")
     t_blowup = esc("Residual-FNO: 1530% drift" if not is_zh else "Residual-FNO 能量爆炸: 1530%")

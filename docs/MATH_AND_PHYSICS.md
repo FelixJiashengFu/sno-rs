@@ -16,12 +16,18 @@
    - [2.2 相对论非线性 Klein–Gordon 方程 · Nonlinear Klein–Gordon (Confining vs Focusing)](#22-相对论非线性-kleingordon-方程--nonlinear-kleingordon-confining-vs-focusing)
    - [2.3 立方非线性薛定谔方程与 U(1) Noether 荷 · Cubic NLS & U(1) Mass Conservation](#23-立方非线性薛定谔方程与-u1-noether-荷--cubic-nls--u1-mass-conservation)
    - [2.4 麦克斯韦方程组：(E, B) 非正则证明与 (A, E) Weyl 规范正则恢复 · Maxwell (E,B) vs Canonical (A,E)](#24-麦克斯韦方程组e-b-非正则证明与-a-e-weyl-规范正则恢复--maxwell-eb-vs-canonical-ae)
+   - [2.5 正弦–戈登孤子 PDE 与呼吸子解析解 · Sine–Gordon Soliton PDE & Breather Solution](#25-正弦戈登孤子-pde-与呼吸子解析解--sinegordon-soliton-pde--breather-solution)
 3. [辛神经算子架构与显式生成泛函证明 · Symplectic Neural Operators & Generating Functionals](#3-辛神经算子架构与显式生成泛函证明--symplectic-neural-operators--generating-functionals)
+   - [3.4 时间可逆对称复合（Strang / Yoshida-4）与闭式精确逆 · Time-Reversible Compositions & Exact Inverse](#34-时间可逆对称复合strang--yoshida-4与闭式精确逆--time-reversible-compositions--exact-inverse)
+   - [3.5 辛特征值成对定理 · Symplectic Eigenvalue Pairing Theorem](#35-辛特征值成对定理--symplectic-eigenvalue-pairing-theorem)
 4. [自伴线性神经算子（SAFNO）与谱不确定性定理 · SAFNO & Indefinite Spectrum Theorem](#4-自伴线性神经算子safno与谱不确定性定理--safno--indefinite-spectrum-theorem)
 5. [Dirichlet 边界条件与正交 DST-I 理论 · Dirichlet BCs & Orthonormal Type-I DST](#5-dirichlet-边界条件与正交-dst-i-理论--dirichlet-bcs--orthonormal-type-i-dst)
 6. [精确谱折叠定理（零近似等价降维）· Exact Spectral Folding Theorem](#6-精确谱折叠定理零近似等价降维--exact-spectral-folding-theorem)
+   - [6.4 可微分精确谱折叠（Autograd 伴随恒等式）· Differentiable Spectral Folding](#64-可微分精确谱折叠autograd-伴随恒等式--differentiable-spectral-folding)
+   - [6.5 大网格 O(M log M) 奇延拓 FFT DST-I 与 U(1)-等变辛分裂算子 · Fast DST-I & U(1)-Equivariant SNO](#65-大网格-om-log-m-奇延拓-fft-dst-i-与-u1-等变辛分裂算子--fast-dst-i--u1-equivariant-sno)
 7. [后向误差分析（BCH）、正则性前提与长时稳定性 · Backward Error Analysis (BCH) & Long-Time Stability](#7-后向误差分析bch正则性前提与长时稳定性--backward-error-analysis-bch--long-time-stability)
 8. [高精度辛与自适应积分器推导 · Symplectic & Adaptive Ground-Truth Integrators](#8-高精度辛与自适应积分器推导--symplectic--adaptive-ground-truth-integrators)
+   - [8.4 六阶 Yoshida-6 七级对称组合与李代数阶条件 · Yoshida-6 Composition](#84-六阶-yoshida-6-七级对称组合与李代数阶条件--yoshida-6-composition)
 9. [定理 ↔ 代码 ↔ 数值验证对照表 · Theorem-to-Code Traceability](#9-定理--代码--数值验证对照表--theorem-to-code-traceability)
 
 ---
@@ -89,7 +95,7 @@
 (D\Phi_t)^\top J\,(D\Phi_t) = J.
 ```
 
-在离散 $`2M`$ 维活跃相空间中，对两边取行列式：$`(\det D\Phi_t)^2 \det J = \det J \implies \lvert \det D\Phi_t \rvert = 1`$；且由于时间流 $`\Phi_t`$ 与identity $`\Phi_0=I`$ 同伦连通，符号必须恒正，即满足 **Liouville 保体积定理** $`\det D\Phi_t(u) \equiv +1`$。
+在离散 $`2M`$ 维活跃相空间中，对两边取行列式：$`(\det D\Phi_t)^2 \det J = \det J \implies \lvert \det D\Phi_t \rvert = 1`$；且由于时间流 $`\Phi_t`$ 与恒等映射 $`\Phi_0=I`$ 同伦连通，符号必须恒正，即满足 **Liouville 保体积定理** $`\det D\Phi_t(u) \equiv +1`$。
 
 ---
 
@@ -270,6 +276,30 @@ B_0 = c\,\frac{-3A_0 + 4A_1 - A_2}{2\Delta x},
 B_{N_x-1} = c\,\frac{3A_{N_x-1} - 4A_{N_x-2} + A_{N_x-3}}{2\Delta x}.
 ```
 
+### 2.5 正弦–戈登孤子 PDE 与呼吸子解析解 · Sine–Gordon Soliton PDE & Breather Solution
+
+非多项式相对论标量场方程 **Sine–Gordon（SG）** 具有非平凡拓扑结构与精确多孤子解析解：
+
+```math
+\mathcal{H}_{\mathrm{SG}}[q, p]
+= \int_{\Omega}\left[\frac{1}{2}p^2 + \frac{c^2}{2}q_x^2 + m^2(1 - \cos q)\right]dx,
+\qquad
+\begin{cases}
+q_t = p,\\[4pt]
+p_t = c^2 q_{xx} - m^2 \sin q.
+\end{cases}
+```
+
+其离散 SBP 能量为 $`H_h^{\mathrm{SG}} = \Delta x \sum_j \big[\frac{1}{2}p_j^2 - \frac{c^2}{2}q_j(D_2 q)_j + m^2(1 - \cos q_j)\big]`$。与多项式 Klein–Gordon 不同，SG 势能 $`m^2(1 - \cos q) \in [0, 2m^2]`$ 处处有界且周期。引入频率参数 $`0 < \omega < 1`$、$`\gamma = \sqrt{1 - \omega^2}`$、$`\xi = \frac{m}{c}(x - x_0)`$ 与 $`\tau = m t`$，SG 存在著名的**精确驻立呼吸子（standing breather）孤子解析解**：
+
+```math
+q(x, t) = 4\arctan\!\left(\frac{\gamma}{\omega}\frac{\sin(\omega\tau)}{\cosh(\gamma\xi)}\right),
+\qquad
+p(x, t) = \frac{4 m \gamma \cos(\omega\tau)}{\cosh(\gamma\xi)\,\big(1 + u(x,t)^2\big)},
+```
+
+其中 $`u = \frac{\gamma}{\omega}\frac{\sin(\omega\tau)}{\cosh(\gamma\xi)}`$。该解在足够大的区间（例如 $`L = 32, x_0 = 16`$）两端呈指数衰减（$`\operatorname{sech}(\gamma m L / 2c) \sim 10^{-6}`$），可直接作为非多项式非线性孤子基准核验 `Yoshida6` 积分器（[`scripts/verify_math.py`](../scripts/verify_math.py) 第 36–37 项）。
+
 ---
 
 ## 3. 辛神经算子架构与显式生成泛函证明 · Symplectic Neural Operators & Generating Functionals
@@ -364,6 +394,34 @@ D\Phi_k^{(p)} = \begin{pmatrix} I & 0 \\ \Delta t\,H_k(q) & I \end{pmatrix},
 
 > **为何对比消融 `NonSymplecticShearFNO1d` 必然破坏保辛性？**
 > 它虽保留完全相同的交替剪切拓扑与步长 $`\Delta t`$，却用独立输入/输出线性映射 $`\mathcal{K}_{\mathrm{out}} \sigma_k(\mathcal{K}_{\mathrm{in}} v)`$ 替代自伴三明治 $`\mathcal{G}_k\sigma_k(\mathcal{G}_k v)`$，于是 $`H_k = \mathcal{K}_{\mathrm{out}} D_{\sigma'} \mathcal{K}_{\mathrm{in}} \neq H_k^\top`$，非零误差 $`\Delta t(H_k^\top - H_k) \neq 0`$ 直接违背辛不变性（[`scripts/verify_math.py`](../scripts/verify_math.py) 第 5 项实测其偏离为 `2.22e-3`，而 SNO 为 `5.55e-16`）。
+
+### 3.4 时间可逆对称复合（Strang / Yoshida-4）与闭式精确逆 · Time-Reversible Compositions & Exact Inverse
+
+顺序复合 $`\Phi_{\mathrm{seq}}(h) = \Phi_{B-1}^h \circ \cdots \circ \Phi_0^h`$ 虽然保辛，但一般**不满足时间反演对称性** $`\Phi(-h) \circ \Phi(h) = I`$，其 BCH 修正哈密顿量残留一阶 $`O(h)`$ 交换子误差。在**零额外参数**前提下，`sno-rs` 新增两类对称保辛复合：
+
+```math
+\begin{aligned}
+\Phi_{\mathrm{Strang}}(h)
+&:= \Phi_0^{h/2} \circ \cdots \circ \Phi_{B-2}^{h/2} \circ \Phi_{B-1}^{h}
+    \circ \Phi_{B-2}^{h/2} \circ \cdots \circ \Phi_0^{h/2}, \\
+\Phi_{\mathrm{Yoshida4}}(h)
+&:= \Phi_{\mathrm{Strang}}(w_1 h) \circ \Phi_{\mathrm{Strang}}(w_0 h) \circ \Phi_{\mathrm{Strang}}(w_1 h).
+\end{aligned}
+```
+
+由对称性 $`\Phi_{\mathrm{sym}}(-h) = \Phi_{\mathrm{sym}}(h)^{-1}`$，所有**偶数阶**局部截断（奇数阶 BCH 项）严格抵消，使算子分裂误差分别达到 **2 阶**与 **4 阶**。同时，任意单块剪切满足精确闭式逆 $`(\Phi_k^h)^{-1} = \Phi_k^{-h}`$，故无论哪种复合均无需牛顿迭代即可写出闭式逆映射 `inverse(u)`（[`scripts/verify_math.py`](../scripts/verify_math.py) 第 30–31 项实测 `rev ≈ 2.8e-17`、`inv ≈ 5.6e-17`）。
+
+### 3.5 辛特征值成对定理 · Symplectic Eigenvalue Pairing Theorem
+
+**定理 3.3**：设实矩阵 $`M = D\Phi_{\mathrm{SNO}}(u) \in \mathrm{Sp}(2m)`$ 满足 $`M^\top J M = J`$。由 $`M^{-1} = -J M^\top J`$ 可知 $`M^{-1}`$ 与 $`M^\top`$ 相似，从而与 $`M`$ 具有完全相同的特征多项式：
+
+```math
+\det(M - \mu I) = \det(M^\top - \mu I) = \det(M^{-1} - \mu I)
+\;\implies\;
+\mu \in \sigma(M) \iff \mu^{-1},\,\bar{\mu},\,\bar{\mu}^{-1} \in \sigma(M).
+```
+
+这意味着辛算子的 Lyapunov 指数严格正负成对出现，且不存在纯收缩/纯膨胀模态；反之，非辛 `Residual-FNO` 的特征值脱离成对约束（[`scripts/verify_math.py`](../scripts/verify_math.py) 第 32 项实测 SNO 成对误差 `5.11e-15`，而 `Residual-FNO` 为 `1.69e-3`）。
 
 ---
 
@@ -575,7 +633,7 @@ S D_2 S = \operatorname{diag}(\mu_1, \dots, \mu_M),
 1. 对于 **Dirichlet DST-I**，所有矩阵 $`W_k, R_k(m)`$ 皆为纯实数且具有回文转置配对 $`A_{L-1-k}(m) = A_k(m)^\top`$，故 $`\tilde{\lambda}_m \in \mathbb{R}`$ 天然为纯实标量。
 2. 对于 **Periodic `rfft`**：
    - 任意实信号满足 Hermitian 对称 $`\hat{a}(N-m) = \overline{\hat{a}(m)}`$，且自伴乘积矩阵 $`M(m) = \prod_{k=L-1}^0 (W_k + R_k(m))`$ 满足 Hermitian 对称 $`M(m)^H = M(m)`$，故对于一般内模态 $`0 < m < N/2`$，标量 $`P^\top M(m) P`$ 的虚部严格抵消为零（$`\tilde{\lambda}_m \in \mathbb{R}`$）。
-   - 然而对于**零频 DC ($`m=0`$)** 及**偶长度 Nyquist 模态 ($`m = N/2`$)**，PyTorch `rfft` 的输入输出在该频点实对称，`torch.fft.irfft` 在反变换前自动强制丢弃 `out_hat[..., m]` 的虚部（相当于对每个复层 $`R_k(m)`$ 的虚部在实数重构下贡献叠加或抵消？小心！让我们精确检查 `crates/sno-core/src/safno.rs` 与 `pytorch`！）：
+   - 然而对于**零频 DC ($`m=0`$)** 及**偶长度 Nyquist 模态 ($`m = N/2`$)**，实信号的傅里叶系数在该频点恒为纯实数，`torch.fft.irfft` 在反变换前自动丢弃 `out_hat[..., m]` 的虚部，相当于逐层将复权重 $`R_k(m)`$ 投影至其实部 $`\operatorname{Re}(R_k(m))`$：
      当 `a` 为实数时，$`\hat{a}(0) \in \mathbb{R}`$、$`\hat{a}(N/2) \in \mathbb{R}`$。在 `SelfAdjointLinearFNO1d::forward` 中，每一层执行 `v_hat = rfft(v)` -> `out_hat = R_k @ v_hat` -> `v = W_k v + irfft(out_hat)`。由于 `irfft` 取复共轭对称扩展后再取**实部**：
 
 ```math
@@ -604,6 +662,38 @@ S D_2 S = \operatorname{diag}(\mu_1, \dots, \mu_M),
 ```
 
 计算复杂度直接从 $`O(L W^2 N)`$ 降为 $`O(K N)`$（当 $`W=108, L=3, K=32`$ 时，消除超过 **99%** 的矩阵乘加运算），同时保持 **零近似误差**（`float64` 下实测折叠 vs 展开最大误差 `< 8.9e-16`）。
+
+### 6.4 可微分精确谱折叠（Autograd 伴随恒等式）· Differentiable Spectral Folding
+
+将精确谱折叠直接置于 PyTorch 计算图中（`SelfAdjointLinearFNO1d(..., folded=True)`）：设损失函数为 $`\mathcal{L}(\mathcal{G}_\theta(a))`$，因 $`\mathcal{G}_\theta^{\mathrm{fold}}(a) \equiv \mathcal{G}_\theta^{\mathrm{unfold}}(a)`$ 对**所有**参数 $`\theta = (P, W_k, R_k)`$ 与所有输入 $`a`$ 恒等，链式法则直接给出反向传播梯度的逐位恒等性：
+
+```math
+\nabla_{\theta} \mathcal{L}\big(\mathcal{G}_\theta^{\mathrm{fold}}(a)\big)
+\equiv
+\nabla_{\theta} \mathcal{L}\big(\mathcal{G}_\theta^{\mathrm{unfold}}(a)\big),
+\qquad
+\mathcal{O}(B L W^2 N) \;\longrightarrow\; \mathcal{O}(L W^2 K + B K N).
+```
+
+[`scripts/verify_math.py`](../scripts/verify_math.py) 第 28–29 项在 `float64` 下验证 Dirichlet 与 Periodic 的前向与**反向梯度误差**均在 $`10^{-15}`$ 量级（`fwd = 6.66e-16, grad = 2.67e-15`）。
+
+### 6.5 大网格 $`O(M \log M)`$ 奇延拓 FFT DST-I 与 $`U(1)`$-等变辛分裂算子 · Fast DST-I & U(1)-Equivariant SNO
+
+1. **奇延拓 FFT 快速 DST-I**：对于内点数 $`M = N_x - 2`$、保留模态数 $`K`$，当 $`K \cdot M > 8192`$ 时，`sno-core` 自动将稠密 $`S_K`$ 矩阵乘切换为长度为 $`2(M+1)`$ 的奇延拓复 FFT：构造 $`y_j = a_j, \; y_{2(M+1)-j} = -a_j, \; y_0 = y_{M+1} = 0`$，则
+```math
+\hat{y}_m = \sum_{j=1}^{M} a_j\big(e^{-i\pi m j/(M+1)} - e^{i\pi m j/(M+1)}\big)
+= -2i \sum_{j=1}^{M} a_j \sin\!\left(\frac{\pi m j}{M+1}\right),
+```
+   故正交 DST-I 系数为 $`-\frac{1}{\sqrt{2(M+1)}}\operatorname{Im}(\hat{y}_m)`$，复杂度降至 $`O(M \log M)`$，第 40 项核验在 $`N_x = 256`$ 下与稠密公式误差仅 `2.78e-17`。
+
+2. **$U(1)$-等变辛分裂算子（`U1EquivariantSNO1d`）**：针对立方 NLS / Gross–Pitaevskii 型方程（同时要求正则保辛与 $`U(1)`$ Noether 质量守恒），构造两类精确流交替分裂：
+```math
+\begin{aligned}
+\mathcal{N}_{\theta}^{h/2}(\psi)_j &= \exp\!\big(-i \tfrac{h}{2}\,V_\theta(\lvert\psi_j\rvert^2)\big)\,\psi_j, \\
+\widehat{\mathcal{K}_{\theta}^{h}(\psi)}_m &= \exp\!\big(-i h\,\lambda_m(\theta)\big)\,\hat{\psi}_m,
+\end{aligned}
+```
+   其中 $`V_\theta`$ 为光滑标量 MLP，$`\lambda_m(\theta) \in \mathbb{R}`$ 为 `SelfAdjointLinearFNO1d` 的**精确折叠实特征值**。由于 $`\mathcal{K}_\theta^h`$ 在相空间中为酉算子（$`U(M) = O(2M)\cap \mathrm{Sp}(2M)`$）且 $`\mathcal{N}_\theta^{h/2}`$ 是局部势能 $`\frac{1}{2}\int \mathcal{V}_\theta(\lvert\psi\rvert^2)\,dx`$ 的精确哈密顿流，复合算子在**任意参数下**同时严格满足保辛性、$`U(1)`$ 质量守恒与时间可逆性（第 34–35 项实测质量漂移 `< 1.9e-14`，保辛误差 `< 1.2e-15`）。
 
 ---
 
@@ -696,17 +786,41 @@ w_0 = -\frac{2^{1/3}}{2 - 2^{1/3}} \approx -1.7024143839193153.
 
 ---
 
+### 8.4 六阶 Yoshida-6 七级对称组合与李代数阶条件 · Yoshida-6 Composition
+
+在对称 2 阶 Verlet 步 $`\Psi_2(\alpha h) = \exp(\alpha h A + \alpha^3 h^3 C + \alpha^5 h^5 E_5 + O(h^7))`$ 上构造 7 级回文组合 $`\Psi_6(h) = \Psi_2(w_3 h)\Psi_2(w_2 h)\Psi_2(w_1 h)\Psi_2(w_0 h)\Psi_2(w_1 h)\Psi_2(w_2 h)\Psi_2(w_3 h)`$，其中 $`w_0 = 1 - 2(w_1 + w_2 + w_3)`$。令自由李代数中 3 阶项 $`[C]`$ 与全部 5 阶项 $`[E_5]`$、$`[A,[A,C]]`$ 的 BCH 系数为零，得 3 个独立方程（Yoshida 1990 Solution A）：
+
+```math
+S_1 = w_0 + 2\sum_{i=1}^{3} w_i = 1,
+\qquad
+S_3 = w_0^3 + 2\sum_{i=1}^{3} w_i^3 = 0,
+\qquad
+S_5 = w_0^5 + 2\sum_{i=1}^{3} w_i^5 = 0,
+```
+
+连同 $`[A,[A,C]] = 0`$ 数值求得（50 位十进制精度，残差 `< 4e-45`）：
+- $`w_0 = +1.31518632068391121888\ldots`$
+- $`w_1 = -1.17767998417887100695\ldots`$
+- $`w_2 = +0.23557321335935813368\ldots`$
+- $`w_3 = +0.78451361047755726382\ldots`$
+
+在非线性 Sine–Gordon 上实测收敛阶为 **`6.002`**，1,000 步相对能量漂移降至 **`2.734e-15`**（接近 `f64` 机器精度底噪，见第 36 与 38 项）。
+
+---
+
 ## 9. 定理 ↔ 代码 ↔ 数值验证对照表 · Theorem-to-Code Traceability
 
 | 定理 / 物理对象 · Theorem / Physics | 核心数学结论 · Mathematical Statement | 源码实现 · Implementation | 验证测试 · Verification |
 | :--- | :--- | :--- | :--- |
 | **正则辛 2-形式与李群不变性** | $`\Phi_{\mathrm{SNO}}^*\omega_0 = \omega_0,\; \det D\Phi = 1`$ | [`python/sno_rs/models/sno.py`](../python/sno_rs/models/sno.py), [`crates/sno-core/src/sno.rs`](../crates/sno-core/src/sno.rs) | `verify_math.py` (`01–05`, `5.55e-16`), `test_math_properties.py`, `cargo test` |
-| **精确生成泛函原函数** | $`\nabla_v F_k[v] = \mathcal{G}_k(\sigma_k(\mathcal{G}_k v)) + \mathcal{A}_k v`$ | [`SymplecticFNO1d.forward`](../python/sno_rs/models/sno.py#L137-L176) | `verify_math.py` (`06–07`, `1.51e-11`) |
-| **SAFNO 自伴性与奇数不定谱** | 偶数 $`L=2r \implies \lambda_m = \lVert B P\rVert^2 \ge 0`$；奇数对称中层允许任意实符号谱 | [`SelfAdjointLinearFNO1d`](../python/sno_rs/models/safno.py#L15-L129) | `verify_math.py` (`11`, `2.22e-16`), `test_odd_layer_safno_breaks_psd_restriction` |
-| **保方差提升初始化** | $`P \sim \mathcal{N}(0, 1/W) \implies \mathbb{E}[\lVert P \rVert_2^2] = 1`$ | [`SelfAdjointLinearFNO1d.__init__`](../python/sno_rs/models/safno.py#L48-L50) | `verify_math.py` (`12`, `1.0072`) |
-| **Dirichlet 正交 DST-I & 零渗漏** | $`S^2 = I_M,\; S D_2 S = \operatorname{diag}(\mu_m)`$，端点严格为零 | [`_get_dst_basis`](../python/sno_rs/models/safno.py#L93-L108), [`safno.rs`](../crates/sno-core/src/safno.rs#L442-L456) | `verify_math.py` (`08–10`, `4.33e-15`), `test_math_properties.py` |
-| **精确谱折叠定理** | 折叠单次变换与 $`L`$ 层展开在 `f64` 下误差 $`< 10^{-12}`$ | [`SelfAdjointFnoBlock::from_free_params`](../crates/sno-core/src/safno.rs#L348-L429) | `verify_math.py` (`13–17`, `3.33e-16`), `test_folded_matches_unfolded_exact` |
-| **SBP 离散能量 & 四大哈密顿 PDE** | $`-\Delta x\langle q, D_2 q\rangle = \Delta x \sum \lvert \nabla_+ q \rvert^2`$；4 个 PDE 1000 步漂移 $`< 10^{-8}`$ | [`calculate_energy`](../crates/sno-core/src/pde.rs#L715-L775) | `verify_math.py` (`18–24`), `test_yoshida4_energy_conservation_all_canonical_pdes` |
-| **Maxwell `(E, B)` 非正则 vs `(A, E)` 正则** | $`(E, B)`$ 违反 $`\omega_0`$ 速率严格等于解析公式；$`(A, E)`$ 严格保辛并恢复 $`B=cA_x`$ | [`maxwell_eb_from_ae`](../crates/sno-core/src/pde.rs#L780-L799) | `verify_math.py` (`25`, `0.00e+00`), `test_maxwell_canonical_ae_recovers_eb_and_preserves_canonical_symplectic_form` |
-| **Yoshida-4 四阶组合与收敛阶** | $`2w_1+w_0=1,\; 2w_1^3+w_0^3=0`$；实测收敛阶 Verlet `2.000` / Yoshida4 `3.999` | [`step_pde_in_place`](../crates/sno-core/src/pde.rs#L626-L637) | `verify_math.py` (`26`) |
-| **真实自由度复数参数计数** | 每个 `cfloat` 张量按 `2 * numel` 计数 | [`count_real_parameters`](../python/sno_rs/models/baselines.py#L15-L20) | `verify_math.py` (`27`), `test_count_real_parameters_handles_complex_weights` |
+| **精确生成泛函原函数** | $`\nabla_v F_k[v] = \mathcal{G}_k(\sigma_k(\mathcal{G}_k v)) + \mathcal{A}_k v`$ | [`SymplecticFNO1d.forward`](../python/sno_rs/models/sno.py) | `verify_math.py` (`06–07`, `1.26e-11`) |
+| **SAFNO 自伴性与奇数不定谱** | 偶数 $`L=2r \implies \lambda_m = \lVert B P\rVert^2 \ge 0`$；奇数对称中层允许任意实符号谱 | [`SelfAdjointLinearFNO1d`](../python/sno_rs/models/safno.py) | `verify_math.py` (`11`, `4.44e-16`), `test_odd_layer_safno_breaks_psd_restriction` |
+| **保方差提升初始化** | $`P \sim \mathcal{N}(0, 1/W) \implies \mathbb{E}[\lVert P \rVert_2^2] = 1`$ | [`SelfAdjointLinearFNO1d.__init__`](../python/sno_rs/models/safno.py) | `verify_math.py` (`12`, `1.0072`) |
+| **Dirichlet 正交 DST-I & 零渗漏** | $`S^2 = I_M,\; S D_2 S = \operatorname{diag}(\mu_m)`$，端点严格为零 | [`_get_dst_basis`](../python/sno_rs/models/safno.py), [`safno.rs`](../crates/sno-core/src/safno.rs) | `verify_math.py` (`08–10`, `4.33e-15`), `test_math_properties.py` |
+| **精确谱折叠与 Autograd 梯度恒等式** | 前向、反向梯度与 $`L`$ 层展开在 `f64` 下误差 `< 3.2e-15` | [`fold_multipliers`](../python/sno_rs/models/safno.py), [`safno.rs`](../crates/sno-core/src/safno.rs) | `verify_math.py` (`13–17, 28–29, 33, 40`) |
+| **对称复合、闭式逆与辛特征值成对** | `Strang`/`Yoshida4` 严格时间可逆；特征值 $`\mu \leftrightarrow \mu^{-1}`$ | [`SymplecticFNO1d`](../python/sno_rs/models/sno.py), [`sno.rs`](../crates/sno-core/src/sno.rs) | `verify_math.py` (`30–32`), `test_advanced_features.py` |
+| **$U(1)$-等变辛分裂算子** | 同步严格保辛 `< 1.2e-15` 与 Noether 质量守恒 `< 1.9e-14` | [`U1EquivariantSNO1d`](../python/sno_rs/models/u1_sno.py), [`u1_sno.rs`](../crates/sno-core/src/u1_sno.rs) | `verify_math.py` (`34–35`), `test_u1_mass_conservation_symplecticity_and_fast_dst` |
+| **SBP 离散能量与五大正则 PDE** | 含 Sine–Gordon 呼吸子孤子；1,000 步漂移 $`< 10^{-8}`$（`Yoshida6`: `2.73e-15`） | [`calculate_energy`](../crates/sno-core/src/pde.rs), [`exact_sine_gordon_breather`](../crates/sno-core/src/pde.rs) | `verify_math.py` (`18–24, 36–37, 39`) |
+| **Maxwell `(E, B)` 非正则 vs `(A, E)` 正则** | $`(E, B)`$ 违反 $`\omega_0`$ 速率严格等于解析公式；$`(A, E)`$ 严格保辛并恢复 $`B=cA_x`$ | [`maxwell_eb_from_ae`](../crates/sno-core/src/pde.rs) | `verify_math.py` (`25`, `0.00e+00`) |
+| **Yoshida-4 / Yoshida-6 阶条件与收敛阶** | 实测收敛阶 Verlet `2.000` / Yoshida4 `3.999` / Yoshida6 `6.002` | [`step_pde_in_place_len`](../crates/sno-core/src/pde.rs) | `verify_math.py` (`26, 38`) |
+| **真实自由度复数参数计数** | 每个 `cfloat` 张量按 `2 * numel` 计数 | [`count_real_parameters`](../python/sno_rs/models/baselines.py) | `verify_math.py` (`27`) |

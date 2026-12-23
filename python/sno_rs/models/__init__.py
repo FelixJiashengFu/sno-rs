@@ -11,10 +11,12 @@ from sno_rs.models.baselines import (
 )
 from sno_rs.models.safno import SelfAdjointLinearFNO1d
 from sno_rs.models.sno import SymplecticFNO1d
+from sno_rs.models.u1_sno import U1EquivariantSNO1d
 
 __all__ = [
     "SelfAdjointLinearFNO1d",
     "SymplecticFNO1d",
+    "U1EquivariantSNO1d",
     "FNO1d",
     "NonSymplecticShearFNO1d",
     "CNO1d",

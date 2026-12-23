@@ -26,33 +26,40 @@
 ```mermaid
 flowchart LR
     subgraph PY["Python / PyTorch Package (python/sno_rs/)"]
-        PDE_PY["pde.py<br/>PdeConfig, SciPy refs"]
-        MOD_SNO["models/sno.py<br/>SymplecticFNO1d"]
-        MOD_SAF["models/safno.py<br/>SelfAdjointLinearFNO1d"]
+        PDE_PY["pde.py<br/>PdeConfig, Sine-Gordon, SciPy refs"]
+        MOD_SNO["models/sno.py<br/>SymplecticFNO1d (seq/strang/yoshida4)"]
+        MOD_U1["models/u1_sno.py<br/>U1EquivariantSNO1d"]
+        MOD_SAF["models/safno.py<br/>SAFNO (folded autograd DST-I / FFT)"]
         MOD_BAS["models/baselines.py<br/>ResidualFNO, NonSympShear, CNO, GNO, DeepONet"]
-        TRAIN["train.py · evaluate.py · verify.py"]
+        TRAIN["train.py (rollout_k, H/M penalties) · evaluate.py · verify.py"]
     end
 
     subgraph PYO3["PyO3 ABI3 Bridge (python/src/lib.rs)"]
-        BIND["sno_rs._core<br/>GIL-detached wrappers + RustSNOEngine"]
+        BIND["sno_rs._core<br/>RustSNOEngine(F64) · RustU1SNOEngine(F64)"]
     end
 
     subgraph RUST["Pure Rust Engine (crates/sno-core/src/)"]
-        R_PDE["pde.rs<br/>RK4 / RK45 / Verlet / Yoshida4 / SBP Energy"]
-        R_DAT["dataset.rs<br/>ChaCha8 deterministic parallel generator"]
-        R_SAF["safno.rs<br/>f64 Exact Spectral Folding (DST-I / FFT)"]
-        R_SNO["sno.rs<br/>Zero-alloc SnoWorkspace + Rayon rollout"]
+        R_PDE["pde.rs<br/>RK4 / RK45 / Verlet / Yoshida4 / Yoshida6"]
+        R_DAT["dataset.rs<br/>ChaCha8 1-step & trajectory generator"]
+        R_SAF["safno.rs<br/>f64 Folding + Fast O(M log M) FFT DST-I"]
+        R_SNO["sno.rs<br/>Zero-alloc SnoWorkspace + Exact Inverse"]
+        R_U1["u1_sno.rs<br/>U(1)-Equivariant Unitary + Phase Split"]
     end
 
     PDE_PY --> BIND
-    MOD_SNO -->|"export_rust_config()"| BIND
+    MOD_SNO -->|"export_rust_config(_f64)()"| BIND
+    MOD_U1 -->|"to_rust_engine(_f64)()"| BIND
     MOD_SNO --> MOD_SAF
+    MOD_U1 --> MOD_SAF
     TRAIN --> MOD_SNO
+    TRAIN --> MOD_U1
     TRAIN --> MOD_BAS
     BIND --> R_PDE
     BIND --> R_DAT
     BIND --> R_SNO
+    BIND --> R_U1
     R_SNO --> R_SAF
+    R_U1 --> R_SAF
     R_SNO --> R_PDE
 ```
 
@@ -131,22 +138,35 @@ flowchart LR
 
 ---
 
+### v0.2 新增深度特性 · v0.2 Additions
+
+- **可微分精确谱折叠（`SelfAdjointLinearFNO1d(folded=True)`）**：前向与反向 autograd 梯度与展开形式误差 `< 3.2e-15`，直接加速 PyTorch 训练步；
+- **时间可逆对称复合与闭式逆（`composition="strang" | "yoshida4"`）**：零额外参数实现严格时间反演对称、2 阶/4 阶分裂精度与闭式 `inverse()`；
+- **`U1EquivariantSNO1d` / `RustU1SNOEngine(F64)`**：同步严格保持正则辛 2-形式与 $`U(1)`$ Noether 质量不变量（漂移 `< 1.9e-14`）；
+- **Sine–Gordon 孤子 PDE、解析呼吸子与 `Yoshida6` 七级辛积分器**：支持任意 `domain_len`、6 阶收敛（实测 `6.002`）与 `1000` 步能量漂移 `2.73e-15`；
+- **大网格 $`O(M \log M)`$ 奇延拓 FFT DST-I**：当 `k_modes * interior > 8192` 时自动切换，误差 `2.78e-17`；
+- **多步轨迹训练（`TrainConfig.rollout_k`）与物理罚项（`energy_weight`, `mass_weight`）**：由 `generate_trajectory_dataset()` 在 Rust 中并行生成无漂移轨迹目标；
+- **双精度引擎 `RustSNOEngineF64` 与折叠谱内省 `folded_spectrum()`**：消除 `f32` 量化误差，支持直接检查每个块的 $`\lambda_{\mathrm{hi}}, \lambda_m`$ 与 `uses_fast_dst`。
+
+---
+
 ## 6. 复现命令与接口速查 · Reproduction & CLI Reference
 
 ```bash
-# 1. 运行 Rust 单元测试（验证精确谱折叠一致性、不定谱、有限差分保辛性、Yoshida4 守恒）
+# 1. 运行 Rust 单元测试（11/11 项：精确谱折叠、快 FFT DST-I、对称复合、U(1)、Sine-Gordon、Yoshida6）
 cargo test -p sno-core --release
 
-# 2. 运行全部 46 项 Python 测试（SciPy 一致性、PyTorch-vs-Rust 对齐、autograd 保辛性）
+# 2. 运行全部 90 项 Python 测试
 pytest -q
 
-# 3. 运行 27 项独立数学与物理第一性原理核验（需输出 ALL PASS (27/27)）
+# 3. 运行 40 项独立数学与物理第一性原理核验（需输出 ALL PASS (40/40)）
 python scripts/verify_math.py
 
-# 4. 重新生成全部出版图与 SVG 资产（从 benchmarks/results.json 与实时模拟生成）
-python scripts/generate_figures.py
+# 4. 运行 v0.2 受控实验与基准并重新生成图 5–6
+python benchmarks/run_v2_experiments.py
+python scripts/generate_v2_figures.py
 
 # 5. 内置 CLI 快捷工具
-sno-rs verify --boundary dirichlet --sa-layers 3
-sno-rs benchmark --samples 2000 --steps 1000
+sno-rs verify --boundary dirichlet --sa-layers 3 --composition strang --folded
+sno-rs benchmark --samples 2000 --steps 1000 --composition strang
 ```

@@ -4,11 +4,14 @@
 Cargo.lock
 
 # Python
+.venv/
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 *.dylib
+*.pyd
+*.pdb
 *.egg-info/
 .eggs/
 build/

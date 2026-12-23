@@ -86,11 +86,13 @@ def evaluate_models_rollout(
                 alpha=pde.alpha,
                 boundary=pde.boundary,
                 integrator=pde.integrator,
+                domain_len=pde.domain_len,
             )
             results[label] = {
                 "eval_steps": np.array(rep["eval_steps"], dtype=np.int64),
                 "l2": rep["l2_errors"],
                 "energy_rel": rep["energy_rel_errors"],
+                "mass_rel": rep["mass_rel_errors"],
             }
             continue
 
@@ -98,6 +100,8 @@ def evaluate_models_rollout(
         dev = device if device is not None else next(model.parameters()).device
         l2_mat = np.zeros((n_trials, len(eval_steps_list)), dtype=np.float64)
         en_mat = np.zeros((n_trials, len(eval_steps_list)), dtype=np.float64)
+        mass_mat = np.zeros((n_trials, len(eval_steps_list)), dtype=np.float64)
+        m0_vec = np.sum(u0_batch.astype(np.float64) ** 2, axis=(1, 2)) * dx
         step_to_col = {s: idx for idx, s in enumerate(eval_steps_list)}
 
         state = torch.from_numpy(u0_batch).to(dev)
@@ -116,11 +120,14 @@ def evaluate_models_rollout(
                             np.sqrt(np.sum((q_m - q_gt) ** 2) + np.sum((p_m - p_gt) ** 2))
                         )
                         en_mat[trial, col] = abs(e_m - e_gt) / (abs(e_gt) + 1e-12)
+                        m_m = float(np.sum(q_m ** 2 + p_m ** 2) * dx)
+                        mass_mat[trial, col] = abs(m_m - m0_vec[trial]) / (abs(m0_vec[trial]) + 1e-12)
 
         results[label] = {
             "eval_steps": np.array(eval_steps_list, dtype=np.int64),
             "l2": l2_mat,
             "energy_rel": en_mat,
+            "mass_rel": mass_mat,
         }
 
     return results

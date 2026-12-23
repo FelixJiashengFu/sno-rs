@@ -12,7 +12,7 @@ Orthonormal Dirichlet DST-I · Indefinite Odd-Layer SAFNO · Exact Spectral Fold
   <img alt="Rust 1.80+ PyO3" src="https://img.shields.io/badge/Rust-1.80%2B%20%C2%B7%20PyO3-1b5e91?style=flat-square">
   <img alt="Python 3.10+ PyTorch" src="https://img.shields.io/badge/Python-3.10%2B%20%C2%B7%20PyTorch-2a47a8?style=flat-square">
   <a href="https://github.com/FelixJiashengFu/sno-rs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/FelixJiashengFu/sno-rs/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="scripts/verify_math.py"><img alt="Math verified 27 of 27 checks" src="https://img.shields.io/badge/math%20verified-27%20%2F%2027-0f7466?style=flat-square"></a>
+  <a href="scripts/verify_math.py"><img alt="Math verified 40 of 40 checks" src="https://img.shields.io/badge/math%20verified-40%20%2F%2040-0f7466?style=flat-square"></a>
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-3c7a1e?style=flat-square"></a>
 </p>
 
@@ -274,6 +274,44 @@ All measurements below are recorded by [`benchmarks/run_benchmarks.py`](benchmar
 | **Dirichlet DST** (`L=3, w=108`) | 2,313,255 | **2.265 s** / **0.866 s** | 52.880 s / 30.438 s | 34.192 s | **23.35×** / **35.17×** | **15.10×** |
 | **Periodic FFT** (`L=4, w=76`) | 2,256,327 | **2.481 s** / **0.913 s** | 83.635 s / 42.723 s | 43.045 s | **33.71×** / **46.78×** | **17.35×** |
 
+### 7.3 v0.2 Deepening: Folded Training, Symmetric Compositions, $`U(1)`$-SNO, Sine–Gordon & Zero-Shot Transfer
+
+All v0.2 measurements below are recorded by [`benchmarks/run_v2_experiments.py`](benchmarks/run_v2_experiments.py) into [`benchmarks/results_v2.json`](benchmarks/results_v2.json) on Windows x86_64 CPU (Python 3.12.16, PyTorch 2.16.0+cpu, Rust 1.100.1). Historical Apple Silicon numbers in Section 7.1–7.2 remain preserved unmodified in [`benchmarks/results.json`](benchmarks/results.json).
+
+<p align="center">
+  <img src="docs/figures/fig5_folding_and_compositions.png" width="96%" alt="Figure 5: Differentiable Exact Spectral Folding training speedup, symmetric composition order, and zero-shot resolution transfer">
+</p>
+
+- **Differentiable Exact Spectral Folding (Zero Approx., `fwd=6.7e-16, grad=2.7e-15`)**: full `fwd + bwd + AdamW` training step speedup at `nx=100, B=128, modes=24, L=3` is **3.22×** (`W=16`), **3.82×** (`W=32`), and **5.32×** (`W=48`).
+- **Time-Reversible Compositions (0 Extra Params)**: empirical operator-splitting orders are **`[1.01, 1.00, 1.00]`** (`sequential`, `rev=4.15e-5`), **`[2.00, 2.00, 2.00]`** (`strang`, `rev=1.39e-17`, `inv=1.39e-17`), and **`[4.00, 4.00, 4.00]`** (`yoshida4`, `rev=2.78e-17`).
+- **Zero-Shot Super-Resolution Transfer**: a `SNO-DST (strang)` trained strictly at `nx=64` on Sine–Gordon generalizes to `nx=64, 100, 128, 200` with grid-normalized `L²/√nx@500` moving from `0.0731` → `0.0737` (**< 0.9% variation** across 3.1× refinement).
+- **Double-Precision `RustSNOEngineF64` & Fast FFT DST-I**: on 1,000-step rollout (`B=10, 814,659 params`), `Rust f32` (**0.183 s**) is **45.5×** faster than unfolded PyTorch (`8.313 s`) and **19.0×** faster than folded PyTorch (`3.462 s`), while `Rust f64` (**0.197 s**) adds only **7.7%** overhead. Warm steady-state 5,000-sample DataGen (`wave` / `klein_gordon` / `sine_gordon`) achieves **184×–306×** speedup over SciPy `solve_ivp` across `RK45`, `Yoshida4`, and `Yoshida6`.
+
+<p align="center">
+  <img src="docs/figures/fig6_u1_nls_and_sine_gordon.png" width="96%" alt="Figure 6: Cubic NLS U(1) mass conservation, Sine-Gordon multi-step ablation, analytical breather soliton, and Yoshida-6 order ladder">
+</p>
+
+#### Cubic NLS (`~14.5k` Real Params, 1,000-Step Rollout, Energy + $`U(1)`$ Mass)
+
+| Model | Real Params | Test MSE | Step-1000 $`L^2`$ | Step-1000 $`\lvert\Delta H/H_0\rvert`$ | Step-1000 $`\lvert\Delta M/M_0\rvert`$ |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`U1-SNO (ours)`** | 14,566 | **`3.899e-10`** | **`1.438e-01`** | **`1.078e-03`** | **`2.340e-04`** |
+| `SNO-FFT (strang)` | 14,566 | `3.369e-09` | `3.300e-01` | `2.466e-03` | `1.639e-02` |
+| `NonSymp-Shear` | 15,650 | `5.884e-07` | `6.452e-01` | `1.344e-02` | `3.762e-02` |
+| `Residual-FNO` | 13,839 | `7.370e-08` | `9.636e-01` | `3.873e-01` | `5.031e-02` |
+
+#### Sine–Gordon (`~22k` Real Params, 7 Models, Multi-Step `k=4` & Energy Penalty)
+
+| Model | Real Params | Step-1000 $`L^2`$ | Step-1000 $`\lvert\Delta H/H_0\rvert`$ |
+| :--- | :---: | :---: | :---: |
+| **`SNO-DST (strang, k=1)`** | 22,053 | **`5.776e-01`** | `8.830e-03` |
+| **`SNO-DST (strang, k=4+H)`** | 22,053 | `6.958e-01` | **`3.346e-03`** |
+| `SNO-DST (strang, k=4)` | 22,053 | `7.106e-01` | `9.291e-03` |
+| `SNO-DST (seq, k=1)` | 22,053 | `7.028e-01` | `6.420e-03` |
+| `Residual-FNO` | 21,666 | `2.267e+00` | `3.892e-01` |
+| `CNO-Residual` | 20,927 | `6.246e+00` | `1.290e+00` |
+| `DeepONet-Residual` | 22,271 | `4.451e+00` | `1.005e-02` |
+
 ---
 
 ## 8. Installation & Quickstart
@@ -324,12 +362,12 @@ traj = engine.rollout(inputs[:10], steps=3000, record_steps=[0, 1000, 2000, 3000
 ### CLI & Full Verification Suite
 
 ```bash
-sno-rs verify --boundary dirichlet --sa-layers 3
-sno-rs benchmark --samples 2000 --steps 1000
+sno-rs verify --boundary dirichlet --sa-layers 3 --composition strang --folded
+sno-rs benchmark --samples 2000 --steps 1000 --composition strang
 
-cargo test -p sno-core --release      # 5/5 Rust tests (folding equivalence, indefiniteness, FD Jacobian, Yoshida4)
-pytest -q                             # 46/46 Python tests (SciPy parity, Torch-vs-Rust parity, autograd symplecticity)
-python scripts/verify_math.py         # 27/27 independent numerical checks of every theorem & conservation law
+cargo test -p sno-core --release      # 11/11 Rust tests (folding, fast FFT DST-I, compositions, U(1), Sine-Gordon, Yoshida6)
+pytest -q                             # 90/90 Python tests (SciPy parity, folded autograd, Rust f32/f64 parity, U(1), SG)
+python scripts/verify_math.py         # 40/40 independent numerical checks of every theorem & conservation law
 ```
 
 ---

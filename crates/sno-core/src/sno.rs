@@ -3,9 +3,52 @@ use std::f64::consts::FRAC_1_SQRT_2;
 use rayon::prelude::*;
 
 use crate::pde::{
-    calculate_energy, step_pde_in_place, BoundaryCondition, Integrator, PdeKind, PdeWorkspace,
+    calculate_energy_with_buf, calculate_mass, step_pde_in_place_len, BoundaryCondition,
+    Integrator, PdeKind, PdeWorkspace,
 };
 use crate::safno::{SafnoWorkspace, SelfAdjointFnoBlock, SnoFloat};
+
+/// Composition scheme combining alternating symplectic shear blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Composition {
+    /// First-order sequential product: `Phi_{B-1} o ... o Phi_0`.
+    Sequential,
+    /// Second-order time-reversible palindromic Strang composition (0 extra parameters):
+    /// `Phi_0^{h/2} o ... o Phi_{B-2}^{h/2} o Phi_{B-1}^{h} o Phi_{B-2}^{h/2} o ... o Phi_0^{h/2}`.
+    Strang,
+    /// Fourth-order time-reversible Yoshida composition of `Strang` (0 extra parameters):
+    /// `Strang(w1*h) o Strang(w0*h) o Strang(w1*h)`.
+    Yoshida4,
+}
+
+impl Composition {
+    pub fn from_str(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "sequential" | "seq" | "lie" => Ok(Self::Sequential),
+            "strang" | "symmetric" | "palindromic" => Ok(Self::Strang),
+            "yoshida4" | "yoshida" => Ok(Self::Yoshida4),
+            other => Err(format!(
+                "Unknown composition '{other}', expected 'sequential', 'strang', or 'yoshida4'"
+            )),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sequential => "sequential",
+            Self::Strang => "strang",
+            Self::Yoshida4 => "yoshida4",
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn yoshida4_weights() -> (f64, f64) {
+    let cbrt2 = 2.0_f64.cbrt();
+    let w1 = 1.0 / (2.0 - cbrt2);
+    let w0 = -cbrt2 / (2.0 - cbrt2);
+    (w1, w0)
+}
 
 /// Smooth and legacy pointwise activations supported by `PointwiseMlp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,13 +124,13 @@ impl<T: SnoFloat> PointwiseMlp<T> {
     }
 
     /// Evaluate pointwise MLP on scalar field `input` (len `nx`) into `output` (len `nx`).
-    pub fn forward_into(
+    pub fn forward_into<'a>(
         &self,
         input: &[T],
         output: &mut [T],
         zero_endpoints: bool,
-        buf_a: &mut [T],
-        buf_b: &mut [T],
+        mut buf_a: &'a mut [T],
+        mut buf_b: &'a mut [T],
     ) {
         let nx = input.len();
         let z = T::zero_val();
@@ -103,11 +146,13 @@ impl<T: SnoFloat> PointwiseMlp<T> {
             buf_a[0] = input[n];
             for (l_idx, (ic, oc, w, b)) in self.layers.iter().enumerate() {
                 let is_last = l_idx + 1 == n_layers;
-                for o in 0..*oc {
+                let ic = *ic;
+                let oc = *oc;
+                for o in 0..oc {
                     let mut acc = b[o];
-                    let w_row = &w[o * *ic..(o + 1) * *ic];
-                    for i in 0..*ic {
-                        acc += w_row[i] * buf_a[i];
+                    let w_row = &w[o * ic..(o + 1) * ic];
+                    for (&wv, &av) in w_row.iter().zip(&buf_a[..ic]) {
+                        acc += wv * av;
                     }
                     buf_b[o] = if is_last {
                         acc
@@ -115,10 +160,36 @@ impl<T: SnoFloat> PointwiseMlp<T> {
                         self.activation.apply(acc)
                     };
                 }
-                buf_a[..*oc].copy_from_slice(&buf_b[..*oc]);
+                std::mem::swap(&mut buf_a, &mut buf_b);
             }
             output[n] = buf_a[0];
         }
+    }
+
+    /// Evaluate scalar MLP at a single point `x` with zero allocation.
+    #[inline]
+    pub fn eval_scalar<'a>(&self, x: T, mut buf_a: &'a mut [T], mut buf_b: &'a mut [T]) -> T {
+        let n_layers = self.layers.len();
+        buf_a[0] = x;
+        for (l_idx, (ic, oc, w, b)) in self.layers.iter().enumerate() {
+            let is_last = l_idx + 1 == n_layers;
+            let ic = *ic;
+            let oc = *oc;
+            for o in 0..oc {
+                let mut acc = b[o];
+                let w_row = &w[o * ic..(o + 1) * ic];
+                for (&wv, &av) in w_row.iter().zip(&buf_a[..ic]) {
+                    acc += wv * av;
+                }
+                buf_b[o] = if is_last {
+                    acc
+                } else {
+                    self.activation.apply(acc)
+                };
+            }
+            std::mem::swap(&mut buf_a, &mut buf_b);
+        }
+        buf_a[0]
     }
 }
 
@@ -165,16 +236,35 @@ impl<T: SnoFloat> SnoWorkspace<T> {
 pub struct SymplecticOperator<T: SnoFloat> {
     pub nx: usize,
     pub zero_endpoints: bool,
+    pub composition: Composition,
     pub blocks: Vec<ShearBlock<T>>,
     max_width: usize,
     max_modes: usize,
     max_mlp_c: usize,
 }
 
+/// Spectrum summary of a single folded SAFNO operator inside a shear block.
+pub struct BlockSpectrumSummary {
+    pub block_index: usize,
+    pub role: &'static str,
+    pub lambda_hi: f64,
+    pub lambda_modes: Vec<f64>,
+    pub uses_fast_dst: bool,
+}
+
 impl<T: SnoFloat> SymplecticOperator<T> {
     pub fn new(
         nx: usize,
         zero_endpoints: bool,
+        blocks: Vec<ShearBlock<T>>,
+    ) -> Result<Self, String> {
+        Self::with_composition(nx, zero_endpoints, Composition::Sequential, blocks)
+    }
+
+    pub fn with_composition(
+        nx: usize,
+        zero_endpoints: bool,
+        composition: Composition,
         blocks: Vec<ShearBlock<T>>,
     ) -> Result<Self, String> {
         if blocks.is_empty() {
@@ -201,6 +291,7 @@ impl<T: SnoFloat> SymplecticOperator<T> {
         Ok(Self {
             nx,
             zero_endpoints,
+            composition,
             blocks,
             max_width,
             max_modes,
@@ -212,53 +303,172 @@ impl<T: SnoFloat> SymplecticOperator<T> {
         SnoWorkspace::new(self.nx, self.max_width, self.max_modes, self.max_mlp_c)
     }
 
+    /// Return the exact folded `f64` spectrum for every SAFNO block.
+    pub fn folded_spectrum(&self) -> Vec<BlockSpectrumSummary> {
+        let mut out = Vec::with_capacity(self.blocks.len() * 2);
+        for (idx, blk) in self.blocks.iter().enumerate() {
+            out.push(BlockSpectrumSummary {
+                block_index: idx,
+                role: "fno",
+                lambda_hi: blk.fno.lambda_hi_f64(),
+                lambda_modes: blk.fno.lambda_modes_f64().to_vec(),
+                uses_fast_dst: blk.fno.uses_fast_dst(),
+            });
+            if let Some(lf) = &blk.linear_fno {
+                out.push(BlockSpectrumSummary {
+                    block_index: idx,
+                    role: "linear_fno",
+                    lambda_hi: lf.lambda_hi_f64(),
+                    lambda_modes: lf.lambda_modes_f64().to_vec(),
+                    uses_fast_dst: lf.uses_fast_dst(),
+                });
+            }
+        }
+        out
+    }
+
+    #[inline]
+    fn step_single_block(&self, blk: &ShearBlock<T>, scale: T, ws: &mut SnoWorkspace<T>) {
+        let nx = self.nx;
+        let z = T::zero_val();
+        let src = if blk.updates_q {
+            &ws.p[..nx]
+        } else {
+            &ws.q[..nx]
+        };
+        blk.fno.forward_into(src, &mut ws.tmp1, &mut ws.safno_ws);
+        blk.mlp.forward_into(
+            &ws.tmp1,
+            &mut ws.tmp2,
+            self.zero_endpoints,
+            &mut ws.mlp_a,
+            &mut ws.mlp_b,
+        );
+        blk.fno
+            .forward_into(&ws.tmp2, &mut ws.tmp1, &mut ws.safno_ws);
+
+        if let Some(lf) = &blk.linear_fno {
+            lf.forward_into(src, &mut ws.tmp3, &mut ws.safno_ws);
+            for n in 0..nx {
+                ws.tmp1[n] += ws.tmp3[n];
+            }
+        }
+
+        let dt = blk.dt_scale * scale;
+        let target = if blk.updates_q {
+            &mut ws.q[..nx]
+        } else {
+            &mut ws.p[..nx]
+        };
+        if self.zero_endpoints {
+            target[0] = z;
+            target[nx - 1] = z;
+            for n in 1..(nx - 1) {
+                target[n] += ws.tmp1[n] * dt;
+            }
+        } else {
+            for n in 0..nx {
+                target[n] += ws.tmp1[n] * dt;
+            }
+        }
+    }
+
+    #[inline]
+    fn step_strang_scaled(&self, ws: &mut SnoWorkspace<T>, dt_factor: T) {
+        let n = self.blocks.len();
+        if n == 1 {
+            self.step_single_block(&self.blocks[0], dt_factor, ws);
+            return;
+        }
+        let half = T::half_val() * dt_factor;
+        for blk in &self.blocks[..n - 1] {
+            self.step_single_block(blk, half, ws);
+        }
+        self.step_single_block(&self.blocks[n - 1], dt_factor, ws);
+        for blk in self.blocks[..n - 1].iter().rev() {
+            self.step_single_block(blk, half, ws);
+        }
+    }
+
     /// Single-step update `(q, p) <- SNO(q, p)` in-place inside `ws.q, ws.p`.
     #[inline]
     pub fn step_workspace(&self, ws: &mut SnoWorkspace<T>) {
-        let nx = self.nx;
-        let z = T::zero_val();
-        for blk in &self.blocks {
-            let src = if blk.updates_q {
-                &ws.p[..nx]
-            } else {
-                &ws.q[..nx]
-            };
-            blk.fno.forward_into(src, &mut ws.tmp1, &mut ws.safno_ws);
-            blk.mlp.forward_into(
-                &ws.tmp1,
-                &mut ws.tmp2,
-                self.zero_endpoints,
-                &mut ws.mlp_a,
-                &mut ws.mlp_b,
-            );
-            blk.fno
-                .forward_into(&ws.tmp2, &mut ws.tmp1, &mut ws.safno_ws);
+        self.step_workspace_scaled(ws, T::one_val());
+    }
 
-            if let Some(lf) = &blk.linear_fno {
-                lf.forward_into(src, &mut ws.tmp3, &mut ws.safno_ws);
-                for n in 0..nx {
-                    ws.tmp1[n] += ws.tmp3[n];
+    /// Single-step update with multiplicative step scale `dt_factor`.
+    #[inline]
+    pub fn step_workspace_scaled(&self, ws: &mut SnoWorkspace<T>, dt_factor: T) {
+        match self.composition {
+            Composition::Sequential => {
+                for blk in &self.blocks {
+                    self.step_single_block(blk, dt_factor, ws);
                 }
             }
-
-            let dt = blk.dt_scale;
-            let target = if blk.updates_q {
-                &mut ws.q[..nx]
-            } else {
-                &mut ws.p[..nx]
-            };
-            if self.zero_endpoints {
-                target[0] = z;
-                target[nx - 1] = z;
-                for n in 1..(nx - 1) {
-                    target[n] += ws.tmp1[n] * dt;
-                }
-            } else {
-                for n in 0..nx {
-                    target[n] += ws.tmp1[n] * dt;
-                }
+            Composition::Strang => {
+                self.step_strang_scaled(ws, dt_factor);
+            }
+            Composition::Yoshida4 => {
+                let (w1_f, w0_f) = yoshida4_weights();
+                let w1 = T::from_f64_val(w1_f) * dt_factor;
+                let w0 = T::from_f64_val(w0_f) * dt_factor;
+                self.step_strang_scaled(ws, w1);
+                self.step_strang_scaled(ws, w0);
+                self.step_strang_scaled(ws, w1);
             }
         }
+    }
+
+    /// Exact closed-form inverse update `(q, p) <- SNO^{-1}(q, p)` in-place inside `ws.q, ws.p`.
+    #[inline]
+    pub fn step_inverse_workspace(&self, ws: &mut SnoWorkspace<T>) {
+        let neg_one = -T::one_val();
+        match self.composition {
+            Composition::Sequential => {
+                for blk in self.blocks.iter().rev() {
+                    self.step_single_block(blk, neg_one, ws);
+                }
+            }
+            // Symmetric compositions satisfy Phi(h)^{-1} == Phi(-h)!
+            Composition::Strang | Composition::Yoshida4 => {
+                self.step_workspace_scaled(ws, neg_one);
+            }
+        }
+    }
+
+    /// Closed-form inverse pass for a batch `[batch, 2, nx]` flattened in C order.
+    pub fn inverse_batch(&self, inputs: &[T]) -> Result<Vec<T>, String> {
+        let stride = 2 * self.nx;
+        if inputs.len() % stride != 0 {
+            return Err("Input length must be a multiple of 2 * nx".to_string());
+        }
+        let batch = inputs.len() / stride;
+        let mut outputs = vec![T::zero_val(); inputs.len()];
+
+        if batch == 1 {
+            let mut ws = self.make_workspace();
+            ws.q.copy_from_slice(&inputs[..self.nx]);
+            ws.p.copy_from_slice(&inputs[self.nx..]);
+            self.step_inverse_workspace(&mut ws);
+            outputs[..self.nx].copy_from_slice(&ws.q);
+            outputs[self.nx..].copy_from_slice(&ws.p);
+        } else {
+            outputs
+                .par_chunks_mut(stride)
+                .enumerate()
+                .for_each_init(
+                    || self.make_workspace(),
+                    |ws, (b, out_slice)| {
+                        let in_slice = &inputs[b * stride..(b + 1) * stride];
+                        ws.q.copy_from_slice(&in_slice[..self.nx]);
+                        ws.p.copy_from_slice(&in_slice[self.nx..]);
+                        self.step_inverse_workspace(ws);
+                        out_slice[..self.nx].copy_from_slice(&ws.q);
+                        out_slice[self.nx..].copy_from_slice(&ws.p);
+                    },
+                );
+        }
+        Ok(outputs)
     }
 
     /// Forward pass for a batch `[batch, 2, nx]` flattened in C order.
@@ -371,13 +581,29 @@ pub struct SnoEvalReport {
     pub l2_errors: Vec<f64>,
     pub energy_rel_errors: Vec<f64>,
     pub energy_abs_errors: Vec<f64>,
+    pub mass_rel_errors: Vec<f64>,
 }
 
-/// Evaluate `SymplecticOperator<f32>` rollout in parallel against exact Rust PDE solver (`f64`).
+/// Evaluate `SymplecticOperator<f32>` rollout on `[0, 1]` against exact Rust PDE solver (`f64`).
 pub fn evaluate_rollout_vs_pde(
     sno: &SymplecticOperator<f32>,
     pde: PdeKind,
     bc: BoundaryCondition,
+    integrator: Integrator,
+    u0_batch: &[f32],
+    dt: f64,
+    eval_steps: &[usize],
+) -> Result<SnoEvalReport, String> {
+    evaluate_rollout_vs_pde_len(sno, pde, bc, 1.0, integrator, u0_batch, dt, eval_steps)
+}
+
+/// Evaluate `SymplecticOperator<f32>` rollout on `[0, domain_len]` against exact Rust PDE solver (`f64`).
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_rollout_vs_pde_len(
+    sno: &SymplecticOperator<f32>,
+    pde: PdeKind,
+    bc: BoundaryCondition,
+    domain_len: f64,
     integrator: Integrator,
     u0_batch: &[f32],
     dt: f64,
@@ -394,7 +620,7 @@ pub fn evaluate_rollout_vs_pde(
     let n_trials = u0_batch.len() / stride;
     let max_step = *eval_steps.iter().max().unwrap();
     let n_eval = eval_steps.len();
-    let dx = bc.grid_dx(nx)?;
+    let dx = bc.grid_dx_with_len(nx, domain_len)?;
 
     let mut step_slots: Vec<Vec<usize>> = vec![Vec::new(); max_step + 1];
     for (idx, &s) in eval_steps.iter().enumerate() {
@@ -404,11 +630,13 @@ pub fn evaluate_rollout_vs_pde(
     let mut l2_errors = vec![0.0_f64; n_trials * n_eval];
     let mut energy_rel_errors = vec![0.0_f64; n_trials * n_eval];
     let mut energy_abs_errors = vec![0.0_f64; n_trials * n_eval];
+    let mut mass_rel_errors = vec![0.0_f64; n_trials * n_eval];
 
     l2_errors
         .par_chunks_mut(n_eval)
         .zip(energy_rel_errors.par_chunks_mut(n_eval))
         .zip(energy_abs_errors.par_chunks_mut(n_eval))
+        .zip(mass_rel_errors.par_chunks_mut(n_eval))
         .enumerate()
         .try_for_each_init(
             || {
@@ -419,10 +647,12 @@ pub fn evaluate_rollout_vs_pde(
                     vec![0.0_f64; nx],
                     vec![0.0_f64; nx],
                     vec![0.0_f64; nx],
+                    vec![0.0_f64; nx],
+                    vec![0.0_f64; nx],
                 )
             },
-            |(sno_ws, pde_ws, q_gt, p_gt, q_m, p_m),
-             (trial, ((l2_row, erel_row), eabs_row))|
+            |(sno_ws, pde_ws, q_gt, p_gt, q_m, p_m, d2_q, d2_p),
+             (trial, (((l2_row, erel_row), eabs_row), mrel_row))|
              -> Result<(), String> {
                 let in_b = &u0_batch[trial * stride..(trial + 1) * stride];
                 sno_ws.q.copy_from_slice(&in_b[..nx]);
@@ -431,10 +661,11 @@ pub fn evaluate_rollout_vs_pde(
                     q_gt[i] = in_b[i] as f64;
                     p_gt[i] = in_b[nx + i] as f64;
                 }
+                let m0 = calculate_mass(q_gt, p_gt, dx)?;
 
                 for step in 1..=max_step {
                     sno.step_workspace(sno_ws);
-                    step_pde_in_place(pde, bc, dt, integrator, q_gt, p_gt, pde_ws)?;
+                    step_pde_in_place_len(pde, bc, domain_len, dt, integrator, q_gt, p_gt, pde_ws)?;
                     if !step_slots[step].is_empty() {
                         for i in 0..nx {
                             q_m[i] = sno_ws.q[i] as f64;
@@ -447,14 +678,17 @@ pub fn evaluate_rollout_vs_pde(
                             diff_sq += dq * dq + dp * dp;
                         }
                         let l2 = diff_sq.sqrt();
-                        let e_gt = calculate_energy(pde, bc, q_gt, p_gt, dx)?;
-                        let e_m = calculate_energy(pde, bc, q_m, p_m, dx)?;
+                        let e_gt = calculate_energy_with_buf(pde, bc, q_gt, p_gt, dx, d2_q, d2_p)?;
+                        let e_m = calculate_energy_with_buf(pde, bc, q_m, p_m, dx, d2_q, d2_p)?;
                         let eabs = (e_m - e_gt).abs();
                         let erel = eabs / (e_gt.abs() + 1e-12);
+                        let m_m = calculate_mass(q_m, p_m, dx)?;
+                        let mrel = (m_m - m0).abs() / (m0.abs() + 1e-12);
                         for &slot in &step_slots[step] {
                             l2_row[slot] = l2;
                             eabs_row[slot] = eabs;
                             erel_row[slot] = erel;
+                            mrel_row[slot] = mrel;
                         }
                     }
                 }
@@ -467,6 +701,7 @@ pub fn evaluate_rollout_vs_pde(
         l2_errors,
         energy_rel_errors,
         energy_abs_errors,
+        mass_rel_errors,
     })
 }
 
@@ -621,6 +856,62 @@ mod tests {
                     max_err < 1e-8,
                     "Symplecticity failed for {mode:?} linear={with_linear}: max_err={max_err}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn test_compositions_exact_inverse_and_time_reversibility() {
+        let nx = 12;
+        for mode in [SpectralMode::DirichletDst, SpectralMode::PeriodicFft] {
+            for comp in [Composition::Sequential, Composition::Strang, Composition::Yoshida4] {
+                let blocks = vec![
+                    make_block(nx, true, true, mode, 11),
+                    make_block(nx, false, true, mode, 22),
+                    make_block(nx, true, true, mode, 33),
+                ];
+                let zero_ep = mode == SpectralMode::DirichletDst;
+                let op = SymplecticOperator::with_composition(nx, zero_ep, comp, blocks).unwrap();
+
+                let mut rng = ChaCha8Rng::seed_from_u64(77);
+                let mut u0 = vec![0.0_f64; 2 * nx];
+                for i in 0..nx {
+                    if zero_ep && (i == 0 || i == nx - 1) {
+                        continue;
+                    }
+                    u0[i] = rng.gen_range(-0.4..0.4);
+                    u0[nx + i] = rng.gen_range(-0.4..0.4);
+                }
+
+                let u1 = op.forward_batch(&u0).unwrap();
+                let u_back = op.inverse_batch(&u1).unwrap();
+                let max_inv_err = u0
+                    .iter()
+                    .zip(u_back.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f64, f64::max);
+                assert!(
+                    max_inv_err < 1e-13,
+                    "Inverse consistency failed for {mode:?} {comp:?}: err={max_inv_err}"
+                );
+
+                // Symmetric compositions must satisfy Phi(-dt) o Phi(+dt) == I
+                if comp != Composition::Sequential {
+                    let mut ws = op.make_workspace();
+                    ws.q.copy_from_slice(&u1[..nx]);
+                    ws.p.copy_from_slice(&u1[nx..]);
+                    op.step_workspace_scaled(&mut ws, -1.0);
+                    let rev_err = u0[..nx]
+                        .iter()
+                        .zip(ws.q.iter())
+                        .chain(u0[nx..].iter().zip(ws.p.iter()))
+                        .map(|(a, b)| (a - b).abs())
+                        .fold(0.0_f64, f64::max);
+                    assert!(
+                        rev_err < 1e-13,
+                        "Time-reversibility failed for {mode:?} {comp:?}: err={rev_err}"
+                    );
+                }
             }
         }
     }

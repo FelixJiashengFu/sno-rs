@@ -1,4 +1,4 @@
-"""Training loop with AdamW, cosine scheduling, and multi-device support (CUDA/MPS/CPU)."""
+"""Training loop with multi-step rollout loss, physics-informed penalties, and cosine scheduling."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from sno_rs.pde import PdeConfig, generate_dataset
+from sno_rs.pde import PdeConfig, generate_dataset, generate_trajectory_dataset, grid_dx
 
 
 def select_device(preferred: Optional[str] = None) -> torch.device:
@@ -35,7 +35,87 @@ class TrainConfig:
     device: str = "auto"
     seed: int = 42
     rollout_k: int = 1
+    energy_weight: float = 0.0
+    mass_weight: float = 0.0
     log_every: int = 10
+
+
+def _torch_apply_d2(u: torch.Tensor, dx: float, boundary: str) -> torch.Tensor:
+    inv_dx2 = 1.0 / (dx * dx)
+    if boundary == "dirichlet":
+        out = torch.zeros_like(u)
+        out[..., 1:-1] = (u[..., 2:] - 2.0 * u[..., 1:-1] + u[..., :-2]) * inv_dx2
+        return out
+    return (torch.roll(u, shifts=-1, dims=-1) - 2.0 * u + torch.roll(u, shifts=1, dims=-1)) * inv_dx2
+
+
+def _torch_hamiltonian_energy(u: torch.Tensor, pde: PdeConfig) -> torch.Tensor:
+    """Differentiable discrete SBP Hamiltonian energy for each sample in batch ``u: [B, 2, nx]``."""
+    q = u[:, 0, :]
+    p = u[:, 1, :]
+    dx = grid_dx(u.shape[-1], pde.boundary, pde.domain_len)
+    if pde.name in ("wave", "maxwell_canonical"):
+        d2q = _torch_apply_d2(q, dx, pde.boundary)
+        return 0.5 * dx * torch.sum(p * p - (pde.c ** 2) * q * d2q, dim=-1)
+    if pde.name == "klein_gordon":
+        d2q = _torch_apply_d2(q, dx, pde.boundary)
+        sign = -1.0 if pde.focusing else 1.0
+        pot = sign * (0.5 * pde.mass_sq * q * q + 0.25 * pde.cubic * (q ** 4))
+        return dx * torch.sum(0.5 * p * p - 0.5 * (pde.c ** 2) * q * d2q + pot, dim=-1)
+    if pde.name == "sine_gordon":
+        d2q = _torch_apply_d2(q, dx, pde.boundary)
+        pot = pde.mass_sq * (1.0 - torch.cos(q))
+        return dx * torch.sum(0.5 * p * p - 0.5 * (pde.c ** 2) * q * d2q + pot, dim=-1)
+    if pde.name == "schrodinger":
+        d2q = _torch_apply_d2(q, dx, pde.boundary)
+        d2p = _torch_apply_d2(p, dx, pde.boundary)
+        mag2 = q * q + p * p
+        kin = -0.5 * pde.alpha * (q * d2q + p * d2p)
+        pot = 0.25 * pde.cubic * mag2 * mag2
+        return dx * torch.sum(kin + pot, dim=-1)
+    return 0.5 * pde.c * dx * torch.sum(q * q + p * p, dim=-1)
+
+
+def _compute_loss(
+    model: nn.Module,
+    xb: torch.Tensor,
+    yb: torch.Tensor,
+    criterion: nn.Module,
+    cfg: TrainConfig,
+    pde: Optional[PdeConfig],
+) -> torch.Tensor:
+    # Single-step target: (B, 2, nx)
+    if yb.ndim == 3:
+        pred = model(xb)
+        loss = criterion(pred, yb)
+        if cfg.energy_weight > 0.0 and pde is not None:
+            e_pred = _torch_hamiltonian_energy(pred, pde)
+            e_tgt = _torch_hamiltonian_energy(yb, pde)
+            loss = loss + cfg.energy_weight * torch.mean((e_pred - e_tgt) ** 2)
+        if cfg.mass_weight > 0.0:
+            m_pred = torch.sum(pred[:, 0] ** 2 + pred[:, 1] ** 2, dim=-1)
+            m_tgt = torch.sum(yb[:, 0] ** 2 + yb[:, 1] ** 2, dim=-1)
+            loss = loss + cfg.mass_weight * torch.mean(((m_pred - m_tgt) / (m_tgt + 1e-8)) ** 2)
+        return loss
+
+    # Multi-step trajectory target: (B, K, 2, nx)
+    k_steps = yb.shape[1]
+    state = xb
+    loss = xb.new_zeros(())
+    e0 = _torch_hamiltonian_energy(xb, pde) if (cfg.energy_weight > 0.0 and pde is not None) else None
+    m0 = torch.sum(xb[:, 0] ** 2 + xb[:, 1] ** 2, dim=-1) if cfg.mass_weight > 0.0 else None
+
+    for k in range(k_steps):
+        state = model(state)
+        loss = loss + criterion(state, yb[:, k])
+        if e0 is not None and pde is not None:
+            ek = _torch_hamiltonian_energy(state, pde)
+            loss = loss + cfg.energy_weight * torch.mean((ek - e0) ** 2)
+        if m0 is not None:
+            mk = torch.sum(state[:, 0] ** 2 + state[:, 1] ** 2, dim=-1)
+            loss = loss + cfg.mass_weight * torch.mean(((mk - m0) / (m0 + 1e-8)) ** 2)
+
+    return loss / float(k_steps)
 
 
 def train_model(
@@ -43,9 +123,10 @@ def train_model(
     inputs: np.ndarray,
     targets: np.ndarray,
     cfg: TrainConfig = TrainConfig(),
+    pde: Optional[PdeConfig] = None,
     verbose: bool = True,
 ) -> Dict[str, List[float]]:
-    """Train any 1D neural operator on `(inputs, targets)` arrays of shape `(N, 2, nx)`."""
+    """Train any 1D neural operator on single-step ``(N, 2, nx)`` or multi-step ``(N, K, 2, nx)`` targets."""
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
 
@@ -80,8 +161,7 @@ def train_model(
             xb = xb.to(device)
             yb = yb.to(device)
             optimizer.zero_grad(set_to_none=True)
-            pred = model(xb)
-            loss = criterion(pred, yb)
+            loss = _compute_loss(model, xb, yb, criterion, cfg, pde)
             loss.backward()
             if cfg.grad_clip is not None:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
@@ -95,7 +175,7 @@ def train_model(
             for xb, yb in test_loader:
                 xb = xb.to(device)
                 yb = yb.to(device)
-                te_sum += float(criterion(model(xb), yb).item())
+                te_sum += float(_compute_loss(model, xb, yb, criterion, cfg, pde).item())
 
         tr_loss = tr_sum / max(1, len(train_loader))
         te_loss = te_sum / max(1, len(test_loader))
@@ -121,8 +201,13 @@ def generate_and_train(
     train_cfg: TrainConfig = TrainConfig(),
     verbose: bool = True,
 ) -> Dict[str, List[float]]:
-    """Convenience helper: generate dataset in Rust and train `model`."""
-    inputs, targets = generate_dataset(
-        pde=pde, num_samples=num_samples, nx=nx, dt=dt, seed=train_cfg.seed
-    )
-    return train_model(model, inputs, targets, cfg=train_cfg, verbose=verbose)
+    """Convenience helper: generate single-step or multi-step dataset in Rust and train ``model``."""
+    if train_cfg.rollout_k > 1:
+        inputs, targets = generate_trajectory_dataset(
+            pde=pde, num_samples=num_samples, rollout_k=train_cfg.rollout_k, nx=nx, dt=dt, seed=train_cfg.seed
+        )
+    else:
+        inputs, targets = generate_dataset(
+            pde=pde, num_samples=num_samples, nx=nx, dt=dt, seed=train_cfg.seed
+        )
+    return train_model(model, inputs, targets, cfg=train_cfg, pde=pde, verbose=verbose)

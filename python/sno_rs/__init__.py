@@ -1,6 +1,12 @@
 """sno-rs: Upgraded Symplectic Neural Operators with Rust/PyO3 acceleration."""
 
-from sno_rs._core import RustSNOEngine, __version__
+from sno_rs._core import (
+    RustSNOEngine,
+    RustSNOEngineF64,
+    RustU1SNOEngine,
+    RustU1SNOEngineF64,
+    __version__,
+)
 from sno_rs.evaluate import evaluate_models_rollout, format_evaluation_summary
 from sno_rs.models import (
     CNO1d,
@@ -10,14 +16,20 @@ from sno_rs.models import (
     NonSymplecticShearFNO1d,
     SelfAdjointLinearFNO1d,
     SymplecticFNO1d,
+    U1EquivariantSNO1d,
     count_real_parameters,
     match_width_for_real_params,
 )
 from sno_rs.pde import (
     PdeConfig,
     calculate_energy,
+    calculate_mass,
+    calculate_momentum,
+    exact_sine_gordon_breather,
+    exact_wave_mode_energy,
     generate_dataset,
     generate_dataset_scipy,
+    generate_trajectory_dataset,
     grid_dx,
     maxwell_eb_from_ae,
     random_initial_condition,
@@ -28,17 +40,28 @@ from sno_rs.pde import (
 )
 from sno_rs.train import TrainConfig, generate_and_train, select_device, train_model
 from sno_rs.verify import (
+    FoldingParityReport,
     SelfAdjointReport,
     SymplecticReport,
+    SymplecticSpectrumReport,
+    check_folding_parity,
+    check_inverse_consistency,
     check_self_adjoint,
+    check_symplectic_spectrum,
     check_symplecticity,
+    check_time_reversibility,
+    check_u1_mass_conservation,
 )
 
 __all__ = [
     "__version__",
     "RustSNOEngine",
+    "RustSNOEngineF64",
+    "RustU1SNOEngine",
+    "RustU1SNOEngineF64",
     "SelfAdjointLinearFNO1d",
     "SymplecticFNO1d",
+    "U1EquivariantSNO1d",
     "FNO1d",
     "NonSymplecticShearFNO1d",
     "CNO1d",
@@ -51,11 +74,16 @@ __all__ = [
     "grid_dx",
     "random_initial_condition",
     "generate_dataset",
+    "generate_trajectory_dataset",
     "generate_dataset_scipy",
     "step_pde",
     "step_pde_scipy",
     "rollout_pde",
     "calculate_energy",
+    "calculate_mass",
+    "calculate_momentum",
+    "exact_sine_gordon_breather",
+    "exact_wave_mode_energy",
     "maxwell_eb_from_ae",
     "TrainConfig",
     "select_device",
@@ -65,6 +93,13 @@ __all__ = [
     "format_evaluation_summary",
     "SelfAdjointReport",
     "SymplecticReport",
+    "SymplecticSpectrumReport",
+    "FoldingParityReport",
     "check_self_adjoint",
     "check_symplecticity",
+    "check_symplectic_spectrum",
+    "check_time_reversibility",
+    "check_inverse_consistency",
+    "check_folding_parity",
+    "check_u1_mass_conservation",
 ]

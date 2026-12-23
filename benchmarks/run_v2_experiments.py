@@ -1,0 +1,536 @@
+#!/usr/bin/env python3
+"""Deepened v0.2 scientific experiments & benchmarks for sno-rs.
+
+Measures real wall-clock timings and scientific ablations on the host CPU and stores them
+in `benchmarks/results_v2.json` with explicit hardware metadata (never overwriting historical
+Apple Silicon results in `benchmarks/results.json`).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import platform
+import time
+from pathlib import Path
+from typing import Dict, List
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+from sno_rs import (
+    CNO1d,
+    DeepONet1d,
+    FNO1d,
+    NonSymplecticShearFNO1d,
+    PdeConfig,
+    SelfAdjointLinearFNO1d,
+    SymplecticFNO1d,
+    TrainConfig,
+    U1EquivariantSNO1d,
+    calculate_energy,
+    calculate_mass,
+    check_folding_parity,
+    check_inverse_consistency,
+    check_symplecticity,
+    check_time_reversibility,
+    count_real_parameters,
+    evaluate_models_rollout,
+    generate_dataset,
+    generate_dataset_scipy,
+    generate_trajectory_dataset,
+    grid_dx,
+    match_width_for_real_params,
+    random_initial_condition,
+    rollout_pde,
+    train_model,
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_PATH = ROOT / "benchmarks" / "results_v2.json"
+
+
+def _hw_info() -> Dict[str, object]:
+    return {
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "processor": platform.processor(),
+        "cpu_count": os.cpu_count(),
+        "python": platform.python_version(),
+        "torch": torch.__version__,
+        "numpy": np.__version__,
+    }
+
+
+def exp1_folding_training_speedup() -> Dict[str, object]:
+    print("\n=== Experiment 1: Differentiable Exact Spectral Folding Training Speedup ===")
+    torch.set_num_threads(min(4, os.cpu_count() or 1))
+    nx = 100
+    modes = 24
+    batch = 128
+    n_iters = 15
+    rows = []
+    for width in (16, 32, 48):
+        torch.manual_seed(10)
+        m_u = SymplecticFNO1d(
+            n_blocks=3, modes=modes, width=width, sa_layers=3, mlp_hidden=(24, 24),
+            dt=0.002, boundary="dirichlet", use_linear_term=False, composition="sequential", folded=False,
+        )
+        m_f = SymplecticFNO1d(
+            n_blocks=3, modes=modes, width=width, sa_layers=3, mlp_hidden=(24, 24),
+            dt=0.002, boundary="dirichlet", use_linear_term=False, composition="sequential", folded=True,
+        )
+        m_f.load_state_dict(m_u.state_dict())
+
+        # Quick parity check
+        x = torch.randn(batch, 2, nx)
+        x[..., 0] = x[..., -1] = 0.0
+        y_tgt = torch.randn(batch, 2, nx)
+        y_tgt[..., 0] = y_tgt[..., -1] = 0.0
+
+        with torch.no_grad():
+            max_diff = float(torch.max(torch.abs(m_u(x) - m_f(x))).item())
+
+        def bench(model: nn.Module) -> float:
+            opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+            # Warmup
+            for _ in range(2):
+                opt.zero_grad(set_to_none=True)
+                loss = nn.functional.mse_loss(model(x), y_tgt)
+                loss.backward()
+                opt.step()
+            t0 = time.perf_counter()
+            for _ in range(n_iters):
+                opt.zero_grad(set_to_none=True)
+                loss = nn.functional.mse_loss(model(x), y_tgt)
+                loss.backward()
+                opt.step()
+            return (time.perf_counter() - t0) / n_iters
+
+        t_u = bench(m_u)
+        t_f = bench(m_f)
+        sp = t_u / t_f
+        row = {
+            "width": width,
+            "real_params": count_real_parameters(m_u),
+            "unfolded_step_ms": t_u * 1000.0,
+            "folded_step_ms": t_f * 1000.0,
+            "speedup": sp,
+            "f32_max_diff": max_diff,
+        }
+        rows.append(row)
+        print(
+            f"  W={width:2d} ({row['real_params']:,} params): "
+            f"unfolded={row['unfolded_step_ms']:.2f} ms | folded={row['folded_step_ms']:.2f} ms | "
+            f"speedup={sp:.2f}x | diff={max_diff:.2e}"
+        )
+    return {"nx": nx, "modes": modes, "batch": batch, "n_iters": n_iters, "rows": rows}
+
+
+def exp2_composition_order_and_reversibility() -> Dict[str, object]:
+    print("\n=== Experiment 2: Symplectic Composition Order, Reversibility & Inverse ===")
+    nx = 16
+    results: Dict[str, object] = {}
+    dts = [0.2, 0.1, 0.05, 0.025]
+    T_final = 0.4
+
+    # Build a single base parameter set shared across sequential / strang / yoshida4 (0 extra params!)
+    torch.manual_seed(2026)
+    base = SymplecticFNO1d(
+        n_blocks=3, modes=6, width=6, sa_layers=3, mlp_hidden=(8, 8), activation="gelu",
+        dt=0.05, boundary="dirichlet", use_linear_term=True, composition="sequential", folded=True,
+    ).double().eval()
+
+    u0 = torch.from_numpy(
+        random_initial_condition(nx=nx, max_degree=6, boundary="dirichlet", scale=0.25, seed=9)
+    ).unsqueeze(0).to(torch.float64)
+
+    # Fine reference trajectory generated by integrating the exact continuous shear vector fields via tiny Yoshida4 steps
+    # (Using base with dt=0.0025 over 160 steps on Strang == exact reference flow for the operator splitting comparison)
+    ref_model = SymplecticFNO1d(
+        n_blocks=3, modes=6, width=6, sa_layers=3, mlp_hidden=(8, 8), activation="gelu",
+        dt=0.0025, boundary="dirichlet", use_linear_term=True, composition="yoshida4", folded=True,
+    ).double().eval()
+    ref_model.load_state_dict(base.state_dict())
+    with torch.no_grad():
+        u_ref = u0.clone()
+        for _ in range(int(round(T_final / 0.0025))):
+            u_ref = ref_model(u_ref)
+
+    for comp in ("sequential", "strang", "yoshida4"):
+        m = SymplecticFNO1d(
+            n_blocks=3, modes=6, width=6, sa_layers=3, mlp_hidden=(8, 8), activation="gelu",
+            dt=0.05, boundary="dirichlet", use_linear_term=True, composition=comp, folded=True,
+        ).double().eval()
+        m.load_state_dict(base.state_dict())
+
+        sym_rep = check_symplecticity(m, nx=nx, boundary="dirichlet", dtype=torch.float64)
+        rev_err = check_time_reversibility(m, u=u0, nx=nx, dtype=torch.float64)
+        inv_err = check_inverse_consistency(m, u=u0, nx=nx, dtype=torch.float64)
+
+        errs = []
+        for dt_s in dts:
+            m.dt = dt_s
+            n_steps = int(round(T_final / dt_s))
+            with torch.no_grad():
+                u = u0.clone()
+                for _ in range(n_steps):
+                    u = m(u)
+            errs.append(float(torch.norm(u - u_ref).item()))
+        orders = [math.log2(errs[i] / errs[i + 1]) for i in range(len(errs) - 1)]
+        results[comp] = {
+            "real_params": count_real_parameters(m),
+            "symplectic_err": sym_rep.max_abs_error,
+            "det_err": sym_rep.det_error,
+            "reversibility_err": rev_err,
+            "inverse_err": inv_err,
+            "dts": dts,
+            "splitting_l2_errors": errs,
+            "empirical_orders": orders,
+        }
+        print(
+            f"  {comp:10s}: symp={sym_rep.max_abs_error:.2e} | rev={rev_err:.2e} | "
+            f"inv={inv_err:.2e} | orders={[round(o, 2) for o in orders]}"
+        )
+    return results
+
+
+def exp3_cubic_nls_u1_ablation() -> Dict[str, object]:
+    print("\n=== Experiment 3: Cubic NLS Ablation (Energy + U(1) Noether Mass) ===")
+    torch.set_num_threads(1)
+    nx = 64
+    dt = 0.002
+    pde = PdeConfig.schrodinger(alpha=0.05, cubic=0.5, boundary="periodic", integrator="yoshida4")
+    inputs, targets = generate_dataset(pde, num_samples=1600, nx=nx, dt=dt, max_degree=8, scale=0.6, seed=42)
+
+    u1_sno = U1EquivariantSNO1d(
+        n_blocks=2, modes=16, width=10, sa_layers=3, mlp_hidden=(24, 24),
+        activation="gelu", dt=dt, boundary="periodic", composition="strang",
+    )
+    target_params = count_real_parameters(u1_sno)
+
+    _, sno_fft, _ = match_width_for_real_params(
+        lambda w: SymplecticFNO1d(
+            n_blocks=2, modes=16, width=w, sa_layers=3, mlp_hidden=(24, 24),
+            activation="gelu", dt=dt, boundary="periodic", use_linear_term=False,
+            composition="strang", folded=True,
+        ),
+        target_params, width_min=4, width_max=32,
+    )
+    _, non_symp, _ = match_width_for_real_params(
+        lambda w: NonSymplecticShearFNO1d(
+            n_blocks=2, modes=16, width=w, fno_layers=3, mlp_hidden=(24, 24),
+            dt=dt, boundary="periodic",
+        ),
+        target_params, width_min=4, width_max=32,
+    )
+    _, res_fno, _ = match_width_for_real_params(
+        lambda w: FNO1d(
+            in_channels=2, out_channels=2, modes=16, width=w, n_layers=3,
+            residual=True, dt=dt, boundary="periodic",
+        ),
+        target_params, width_min=4, width_max=32,
+    )
+
+    models = {
+        "U1-SNO (ours)": u1_sno,
+        "SNO-FFT (strang)": sno_fft,
+        "NonSymp-Shear": non_symp,
+        "Residual-FNO": res_fno,
+    }
+    train_summary = {}
+    for name, m in models.items():
+        cfg = TrainConfig(epochs=20, batch_size=128, lr=3e-3, weight_decay=1e-6, device="cpu", seed=42)
+        t0 = time.perf_counter()
+        hist = train_model(m, inputs, targets, cfg=cfg, verbose=False)
+        elapsed = time.perf_counter() - t0
+        m.to("cpu").eval()
+        train_summary[name] = {
+            "real_params": count_real_parameters(m),
+            "train_sec": elapsed,
+            "final_train_mse": hist["train_loss"][-1],
+            "final_test_mse": hist["test_loss"][-1],
+        }
+        print(
+            f"  {name:18s} | params={train_summary[name]['real_params']:6,d} | "
+            f"time={elapsed:5.2f}s | test_mse={hist['test_loss'][-1]:.3e}"
+        )
+
+    eval_steps = [1, 100, 500, 1000]
+    ev = evaluate_models_rollout(
+        models, pde=pde, eval_steps=eval_steps, n_trials=10, nx=nx, dt=dt,
+        max_degree=8, scale=0.45, seed=7, use_rust_sno=True, device=torch.device("cpu"),
+    )
+    rollout = {}
+    for name in models:
+        rollout[name] = {}
+        for idx, s in enumerate(eval_steps):
+            l2 = ev[name]["l2"][:, idx]
+            er = ev[name]["energy_rel"][:, idx]
+            mr = ev[name]["mass_rel"][:, idx]
+            rollout[name][str(s)] = {
+                "l2_mean": float(l2.mean()), "l2_std": float(l2.std(ddof=1)),
+                "energy_rel_mean": float(er.mean()), "energy_rel_std": float(er.std(ddof=1)),
+                "mass_rel_mean": float(mr.mean()), "mass_rel_std": float(mr.std(ddof=1)),
+            }
+        print(
+            f"  [Rollout {name:18s}] step1000 L2={rollout[name]['1000']['l2_mean']:.3e} | "
+            f"dH={rollout[name]['1000']['energy_rel_mean']:.3e} | dM={rollout[name]['1000']['mass_rel_mean']:.3e}"
+        )
+    return {"nx": nx, "dt": dt, "train": train_summary, "rollout": rollout}
+
+
+def exp4_sine_gordon_multistep_and_baselines() -> Dict[str, object]:
+    print("\n=== Experiment 4: Sine-Gordon Multi-Step Loss & Broad Baseline Suite ===")
+    torch.set_num_threads(1)
+    nx = 64
+    dt = 0.002
+    pde = PdeConfig.sine_gordon(c=0.1, mass_sq=1.0, boundary="dirichlet", integrator="yoshida4")
+    in1, tgt1 = generate_dataset(pde, num_samples=1600, nx=nx, dt=dt, max_degree=12, scale=0.8, seed=42)
+    ink, tgtk = generate_trajectory_dataset(pde, num_samples=1600, rollout_k=4, nx=nx, dt=dt, max_degree=12, scale=0.8, seed=42)
+
+    base_sno = SymplecticFNO1d(
+        n_blocks=3, modes=16, width=14, sa_layers=3, mlp_hidden=(24, 24),
+        activation="gelu", dt=dt, boundary="dirichlet", use_linear_term=False,
+        composition="strang", folded=True,
+    )
+    target_params = count_real_parameters(base_sno)
+
+    sno_seq_k1 = SymplecticFNO1d(
+        n_blocks=3, modes=16, width=14, sa_layers=3, mlp_hidden=(24, 24),
+        activation="gelu", dt=dt, boundary="dirichlet", use_linear_term=False,
+        composition="sequential", folded=True,
+    )
+    sno_str_k1 = SymplecticFNO1d(
+        n_blocks=3, modes=16, width=14, sa_layers=3, mlp_hidden=(24, 24),
+        activation="gelu", dt=dt, boundary="dirichlet", use_linear_term=False,
+        composition="strang", folded=True,
+    )
+    sno_str_k4 = SymplecticFNO1d(
+        n_blocks=3, modes=16, width=14, sa_layers=3, mlp_hidden=(24, 24),
+        activation="gelu", dt=dt, boundary="dirichlet", use_linear_term=False,
+        composition="strang", folded=True,
+    )
+    sno_str_k4_e = SymplecticFNO1d(
+        n_blocks=3, modes=16, width=14, sa_layers=3, mlp_hidden=(24, 24),
+        activation="gelu", dt=dt, boundary="dirichlet", use_linear_term=False,
+        composition="strang", folded=True,
+    )
+    _, res_fno, _ = match_width_for_real_params(
+        lambda w: FNO1d(in_channels=2, out_channels=2, modes=16, width=w, n_layers=3, residual=True, dt=dt, boundary="dirichlet"),
+        target_params, width_min=4, width_max=32,
+    )
+    _, cno, _ = match_width_for_real_params(
+        lambda w: CNO1d(in_channels=2, out_channels=2, width=w, depth=3, residual=True, dt=dt),
+        target_params, width_min=4, width_max=32,
+    )
+    _, deeponet, _ = match_width_for_real_params(
+        lambda w: DeepONet1d(nx=nx, in_channels=2, out_channels=2, latent_dim=max(4, w // 2), branch_hidden=(w, w), trunk_hidden=(w, w), residual=True, dt=dt),
+        target_params, width_min=8, width_max=128,
+    )
+
+    specs = [
+        ("SNO-DST (seq, k=1)", sno_seq_k1, in1, tgt1, TrainConfig(epochs=20, batch_size=128, lr=3e-3, device="cpu", seed=42)),
+        ("SNO-DST (strang, k=1)", sno_str_k1, in1, tgt1, TrainConfig(epochs=20, batch_size=128, lr=3e-3, device="cpu", seed=42)),
+        ("SNO-DST (strang, k=4)", sno_str_k4, ink, tgtk, TrainConfig(epochs=20, batch_size=128, lr=3e-3, device="cpu", rollout_k=4, seed=42)),
+        ("SNO-DST (strang, k=4+H)", sno_str_k4_e, ink, tgtk, TrainConfig(epochs=20, batch_size=128, lr=3e-3, device="cpu", rollout_k=4, energy_weight=1e-2, seed=42)),
+        ("Residual-FNO", res_fno, in1, tgt1, TrainConfig(epochs=20, batch_size=128, lr=3e-3, device="cpu", seed=42)),
+        ("CNO-Residual", cno, in1, tgt1, TrainConfig(epochs=20, batch_size=128, lr=3e-3, device="cpu", seed=42)),
+        ("DeepONet-Residual", deeponet, in1, tgt1, TrainConfig(epochs=20, batch_size=128, lr=3e-3, device="cpu", seed=42)),
+    ]
+
+    models = {}
+    train_summary = {}
+    for name, m, x_arr, y_arr, cfg in specs:
+        t0 = time.perf_counter()
+        hist = train_model(m, x_arr, y_arr, cfg=cfg, pde=pde, verbose=False)
+        elapsed = time.perf_counter() - t0
+        m.to("cpu").eval()
+        models[name] = m
+        train_summary[name] = {
+            "real_params": count_real_parameters(m),
+            "train_sec": elapsed,
+            "final_train_loss": hist["train_loss"][-1],
+            "final_test_loss": hist["test_loss"][-1],
+        }
+        print(
+            f"  {name:24s} | params={train_summary[name]['real_params']:6,d} | "
+            f"time={elapsed:5.2f}s | test_loss={hist['test_loss'][-1]:.3e}"
+        )
+
+    eval_steps = [1, 100, 500, 1000]
+    ev = evaluate_models_rollout(
+        models, pde=pde, eval_steps=eval_steps, n_trials=10, nx=nx, dt=dt,
+        max_degree=12, scale=0.5, seed=13, use_rust_sno=True, device=torch.device("cpu"),
+    )
+    rollout = {}
+    for name in models:
+        rollout[name] = {}
+        for idx, s in enumerate(eval_steps):
+            l2 = ev[name]["l2"][:, idx]
+            er = ev[name]["energy_rel"][:, idx]
+            rollout[name][str(s)] = {
+                "l2_mean": float(l2.mean()), "l2_std": float(l2.std(ddof=1)),
+                "energy_rel_mean": float(er.mean()), "energy_rel_std": float(er.std(ddof=1)),
+            }
+        print(
+            f"  [Rollout {name:24s}] step1000 L2={rollout[name]['1000']['l2_mean']:.3e} | "
+            f"dH={rollout[name]['1000']['energy_rel_mean']:.3e}"
+        )
+    return {"nx": nx, "dt": dt, "train": train_summary, "rollout": rollout, "_trained_sno": sno_str_k4}
+
+
+def exp5_zero_shot_super_resolution(trained_sno: SymplecticFNO1d) -> Dict[str, object]:
+    print("\n=== Experiment 5: Zero-Shot Resolution Transfer (Trained at nx=64) ===")
+    pde = PdeConfig.sine_gordon(c=0.1, mass_sq=1.0, boundary="dirichlet", integrator="yoshida4")
+    dt = 0.002
+    rows = []
+    for nx in (64, 100, 128, 200):
+        ev = evaluate_models_rollout(
+            {"SNO-DST": trained_sno}, pde=pde, eval_steps=[1, 100, 500], n_trials=10,
+            nx=nx, dt=dt, max_degree=12, scale=0.5, seed=13, use_rust_sno=True,
+        )
+        l2_500 = float(ev["SNO-DST"]["l2"][:, 2].mean()) / math.sqrt(nx)
+        de_500 = float(ev["SNO-DST"]["energy_rel"][:, 2].mean())
+        row = {
+            "nx": nx,
+            "grid_norm_l2_step500": l2_500,
+            "rel_energy_err_step500": de_500,
+        }
+        rows.append(row)
+        print(f"  nx={nx:3d} (zero-shot): L2/sqrt(nx)@500={l2_500:.4e} | |dH/H0|@500={de_500:.4e}")
+    return {"trained_nx": 64, "rows": rows}
+
+
+def exp6_rust_engine_benchmarks() -> Dict[str, object]:
+    print("\n=== Experiment 6: Host Rust Engine Benchmarks (DataGen, Yoshida6, Folded Torch vs Rust f32/f64) ===")
+    datagen = {}
+    for label, pde_base in [
+        ("wave", PdeConfig.wave(c=0.05, boundary="dirichlet")),
+        ("klein_gordon", PdeConfig.klein_gordon(c=0.1, mass_sq=1.0, cubic=1.0, focusing=False, boundary="dirichlet")),
+        ("sine_gordon", PdeConfig.sine_gordon(c=0.1, mass_sq=1.0, boundary="dirichlet")),
+    ]:
+        _ = generate_dataset(pde_base, num_samples=32, nx=100, dt=0.001, integrator="rk45", seed=0)
+        t0 = time.perf_counter()
+        _ = generate_dataset(pde_base, num_samples=5000, nx=100, dt=0.001, integrator="rk45", seed=42)
+        t_rk45 = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
+        _ = generate_dataset(pde_base, num_samples=5000, nx=100, dt=0.001, integrator="yoshida4", seed=42)
+        t_y4 = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
+        _ = generate_dataset(pde_base, num_samples=5000, nx=100, dt=0.001, integrator="yoshida6", seed=42)
+        t_y6 = time.perf_counter() - t0
+
+        t0 = time.perf_counter()
+        _ = generate_dataset_scipy(pde_base, num_samples=500, nx=100, dt=0.001, seed=42)
+        t_scipy_500 = time.perf_counter() - t0
+        t_scipy_est = t_scipy_500 * 10.0
+
+        datagen[label] = {
+            "n_samples": 5000,
+            "nx": 100,
+            "scipy_rk45_sec_extrap_from_500": t_scipy_est,
+            "rust_rk45_sec": t_rk45,
+            "rust_yoshida4_sec": t_y4,
+            "rust_yoshida6_sec": t_y6,
+            "speedup_rk45": t_scipy_est / t_rk45,
+            "speedup_yoshida4": t_scipy_est / t_y4,
+            "speedup_yoshida6": t_scipy_est / t_y6,
+        }
+        print(
+            f"  [DataGen {label:12s}] SciPy≈{t_scipy_est:.3f}s | RK45={t_rk45:.4f}s ({t_scipy_est/t_rk45:.1f}x) | "
+            f"Y4={t_y4:.4f}s ({t_scipy_est/t_y4:.1f}x) | Y6={t_y6:.4f}s ({t_scipy_est/t_y6:.1f}x)"
+        )
+
+    # Rollout comparison: PyTorch unfolded vs PyTorch folded vs Rust f32 vs Rust f64
+    nx = 100
+    steps = 1000
+    n_trials = 10
+    m_u = SymplecticFNO1d(
+        n_blocks=3, modes=32, width=64, sa_layers=3, mlp_hidden=(32, 32),
+        activation="gelu", dt=0.001, boundary="dirichlet", use_linear_term=False,
+        composition="sequential", folded=False,
+    ).eval()
+    m_f = SymplecticFNO1d(
+        n_blocks=3, modes=32, width=64, sa_layers=3, mlp_hidden=(32, 32),
+        activation="gelu", dt=0.001, boundary="dirichlet", use_linear_term=False,
+        composition="sequential", folded=True,
+    ).eval()
+    m_f.load_state_dict(m_u.state_dict())
+    eng32 = m_f.to_rust_engine(nx=nx)
+    eng64 = m_f.to_rust_engine_f64(nx=nx)
+
+    rng = np.random.default_rng(123)
+    u32 = (rng.standard_normal((n_trials, 2, nx)) * 0.2).astype(np.float32)
+    u32[..., 0] = u32[..., -1] = 0.0
+    u64 = u32.astype(np.float64)
+
+    _ = eng32.rollout(u32, steps=10, record_steps=[10])
+    _ = eng64.rollout(u64, steps=10, record_steps=[10])
+
+    t0 = time.perf_counter()
+    _ = eng32.rollout(u32, steps=steps, record_steps=[steps])
+    t_r32 = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    _ = eng64.rollout(u64, steps=steps, record_steps=[steps])
+    t_r64 = time.perf_counter() - t0
+
+    cur = torch.from_numpy(u32.copy())
+    t0 = time.perf_counter()
+    with torch.no_grad():
+        for _ in range(steps):
+            cur = m_f(cur)
+    t_pt_f = time.perf_counter() - t0
+
+    cur_u = torch.from_numpy(u32.copy())
+    t0 = time.perf_counter()
+    with torch.no_grad():
+        for _ in range(200):
+            cur_u = m_u(cur_u)
+    t_pt_u = (time.perf_counter() - t0) * (steps / 200.0)
+
+    rollout = {
+        "real_params": count_real_parameters(m_u),
+        "nx": nx,
+        "steps": steps,
+        "n_trials": n_trials,
+        "torch_unfolded_sec_est": t_pt_u,
+        "torch_folded_sec": t_pt_f,
+        "rust_f32_sec": t_r32,
+        "rust_f64_sec": t_r64,
+        "rust_f32_vs_torch_unfolded": t_pt_u / t_r32,
+        "rust_f32_vs_torch_folded": t_pt_f / t_r32,
+        "torch_folded_vs_unfolded": t_pt_u / t_pt_f,
+    }
+    print(
+        f"  [Rollout B={n_trials}, steps={steps}, params={rollout['real_params']:,}] "
+        f"Torch-unfolded≈{t_pt_u:.3f}s | Torch-folded={t_pt_f:.3f}s ({t_pt_u/t_pt_f:.1f}x) | "
+        f"Rust-f32={t_r32:.4f}s ({t_pt_u/t_r32:.1f}x vs unfolded, {t_pt_f/t_r32:.1f}x vs folded) | "
+        f"Rust-f64={t_r64:.4f}s"
+    )
+    return {"datagen": datagen, "rollout": rollout}
+
+
+def main() -> None:
+    res: Dict[str, object] = {"hardware": _hw_info()}
+    res["exp1_folding_training_speedup"] = exp1_folding_training_speedup()
+    res["exp2_composition_order"] = exp2_composition_order_and_reversibility()
+    res["exp3_cubic_nls_u1"] = exp3_cubic_nls_u1_ablation()
+    exp4 = exp4_sine_gordon_multistep_and_baselines()
+    trained_sno = exp4.pop("_trained_sno")
+    res["exp4_sine_gordon"] = exp4
+    res["exp5_zero_shot_superres"] = exp5_zero_shot_super_resolution(trained_sno)  # type: ignore[arg-type]
+    res["exp6_rust_benchmarks"] = exp6_rust_engine_benchmarks()
+
+    with open(OUT_PATH, "w", encoding="utf-8") as f:
+        json.dump(res, f, indent=2)
+    print(f"\nSaved v0.2 experiment results to {OUT_PATH}")
+
+
+if __name__ == "__main__":
+    main()
