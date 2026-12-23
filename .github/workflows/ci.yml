@@ -45,8 +45,10 @@ jobs:
           fi
           python -m pip install "maturin>=1.7,<2" numpy scipy pytest
 
-      - name: Build Rust PyO3 extension (release)
-        run: maturin develop --release
+      - name: Build & install Rust PyO3 extension (release)
+        run: |
+          maturin build --release --out dist
+          python -m pip install --force-reinstall --no-deps dist/*.whl
 
       - name: Run pytest suite
         run: pytest -q
